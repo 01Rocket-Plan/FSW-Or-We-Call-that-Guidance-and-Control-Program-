@@ -41,7 +41,8 @@ EstimatorCore::EstimatorCore()
       m_haveBaro(false),
       m_wasFresh(false),
       m_seq(0),
-      m_aU(0) {}
+      m_aU(0),
+      m_gyroFilt{0, 0, 0} {}
 
 // ---------------------------------------------------------------- 數學
 void EstimatorCore::quatToR(const float q[4], float R[3][3]) {
@@ -216,8 +217,14 @@ void EstimatorCore::step(double now_s, StateOutC& out) {
   if (m_wasFresh && !fresh) ++m_diag.imuStaleCount;
   m_wasFresh = fresh;
 
+  // Issue #71：新樣本才進中位數視窗（seq 沒變不重複塞）；之後全部用濾波後的 m_gyroFilt。
+  if (newImu) {
+    for (int i = 0; i < 3; ++i) m_gyroFilt[i] = m_gyroMed[i].push(m_imu.gyro_rads[i]);
+    m_diag.gyroNonFiniteCount =
+        m_gyroMed[0].nonFiniteCount() + m_gyroMed[1].nonFiniteCount() + m_gyroMed[2].nonFiniteCount();
+  }
   const float* f = m_imu.acc_mps2;
-  for (int i = 0; i < 3; ++i) wUnb[i] = m_imu.gyro_rads[i] - m_diag.gyroBias_rads[i];
+  for (int i = 0; i < 3; ++i) wUnb[i] = m_gyroFilt[i] - m_diag.gyroBias_rads[i];
 
   if (newImu) {
     if (!m_diag.aligned) {
@@ -226,7 +233,7 @@ void EstimatorCore::step(double now_s, StateOutC& out) {
         if (m_nSum == 0) m_tAlignStart_s = m_imu.t_s;
         for (int i = 0; i < 3; ++i) {
           m_fSum[i] += f[i];
-          m_wSum[i] += m_imu.gyro_rads[i];
+          m_wSum[i] += m_gyroFilt[i];
         }
         ++m_nSum;
         if (m_imu.t_s - m_tAlignStart_s >= m_p.padAlign_s && m_nSum > 0) {
@@ -244,7 +251,7 @@ void EstimatorCore::step(double now_s, StateOutC& out) {
         const float fn = norm3(f);
         if (std::fabs(fn - m_p.g_mps2) < m_p.accGate_mps2 && norm3(wUnb) < m_p.rateGate_rads) {
           const float a = clampf(dt / m_p.gyroBiasTau_s, 0.0f, 1.0f);
-          for (int i = 0; i < 3; ++i) m_diag.gyroBias_rads[i] += a * (m_imu.gyro_rads[i] - m_diag.gyroBias_rads[i]);
+          for (int i = 0; i < 3; ++i) m_diag.gyroBias_rads[i] += a * (m_gyroFilt[i] - m_diag.gyroBias_rads[i]);
         }
       }
       if (dt > 0.0f) propagateAttitude(wUnb, f, dt);

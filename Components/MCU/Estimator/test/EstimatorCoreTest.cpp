@@ -1,9 +1,11 @@
 // EstimatorCore 主機測試（輕量；CONTRIBUTING 第 10 條）
 // 六站：墊上對準、傾斜對準、陀螺積分、垂直 KF、IMU 過期、氣壓離群
+// Issue #71（陀螺 5 筆中位數）：MedianWindow 單元（float／double）＋EstimatorCore 整合
 #include "Components/MCU/Estimator/EstimatorCore.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 using namespace Mcu;
 
@@ -170,6 +172,193 @@ static void testBaroOutlier() {
   CHECK(std::fabs(s.out.alt_m) < 0.05f, "高度沒被拉走");
 }
 
+// ---------------------------------------------------------------------------
+// Issue #71：陀螺 5 筆中位數。1 筆＝1 個 IMU 樣本（DsMcu 在 rg1kHz → 1 ms）。
+// ---------------------------------------------------------------------------
+template <typename T>
+static void testMedianWindowT(const char* name) {
+  std::printf("ST-MEDIAN-WINDOW<%s>\n", name);
+  const T SPIKE = T(30);
+
+  // 初始化：前 4 筆穿透；第 5 筆起才是中位數
+  {
+    MedianWindow<T, 5> m;
+    CHECK(m.push(T(1)) == T(1) && m.push(T(2)) == T(2) && m.push(T(3)) == T(3) && m.push(T(4)) == T(4),
+          "前 4 筆穿透當拍樣本");
+    CHECK(!m.full(), "4 筆還沒滿");
+    CHECK(m.push(T(5)) == T(3), "第 5 筆輸出中位數（1..5 → 3）");
+    CHECK(m.full(), "5 筆滿");
+  }
+  // (1) 乾淨訊號：常數位元不變；斜坡只落後 2 筆
+  {
+    MedianWindow<T, 5> m;
+    bool same = true;
+    for (int k = 0; k < 50; ++k) same = same && (m.push(T(0.123)) == T(0.123));
+    CHECK(same, "(1) 常數輸入輸出位元不變");
+    MedianWindow<T, 5> r;
+    bool lag2 = true;
+    for (int k = 0; k < 50; ++k) {
+      const T y = r.push(T(k));
+      if (k >= 4) lag2 = lag2 && (y == T(k - 2));
+    }
+    CHECK(lag2, "(1) 斜坡輸出＝2 筆前的輸入（延遲剛好 2 筆）");
+  }
+  // (2)(3)(4) 爆值：1 筆、2 筆擋掉；3 筆通過（已知極限）
+  for (int run = 1; run <= 3; ++run) {
+    MedianWindow<T, 5> m;
+    for (int k = 0; k < 10; ++k) m.push(T(0));
+    T peak = T(0);
+    int nonzero = 0;
+    for (int k = 0; k < run; ++k) {
+      const T y = m.push(SPIKE);
+      if (y > peak) peak = y;
+      if (y != T(0)) ++nonzero;
+    }
+    for (int k = 0; k < 6; ++k) {
+      const T y = m.push(T(0));
+      if (y > peak) peak = y;
+      if (y != T(0)) ++nonzero;
+    }
+    if (run <= 2) {
+      CHECK(peak == T(0) && nonzero == 0, run == 1 ? "(2) 單筆爆值完全擋掉" : "(3) 連續 2 筆爆值完全擋掉");
+    } else {
+      CHECK(peak == SPIKE && nonzero == 3, "(4) 連續 3 筆爆值會通過（已知極限；輸出 3 筆爆值，晚 2 筆）");
+    }
+  }
+  // (5) 飽和卡死：感測器卡在滿量程（2000 dps ≈ 34.9 rad/s），真實角速度 0.5 rad/s
+  {
+    const T SAT = T(34.9066);
+    MedianWindow<T, 5> m;
+    for (int k = 0; k < 10; ++k) m.push(T(0.5));
+    bool leak2 = false;
+    for (int k = 0; k < 2; ++k) leak2 = leak2 || (m.push(SAT) != T(0.5));
+    for (int k = 0; k < 4; ++k) leak2 = leak2 || (m.push(T(0.5)) != T(0.5));
+    CHECK(!leak2, "(5) 飽和卡死 2 筆：輸出一直是 0.5");
+    MedianWindow<T, 5> n;
+    for (int k = 0; k < 10; ++k) n.push(T(0.5));
+    n.push(SAT);
+    n.push(SAT);
+    CHECK(n.push(SAT) == SAT, "(5) 飽和卡死 ≥3 筆：第 3 筆起通過（已知極限；gyroSat 旗標另行直通）");
+  }
+  // NaN／Inf：不進排序，用上一筆輸出代替並計數
+  {
+    MedianWindow<T, 5> m;
+    for (int k = 0; k < 10; ++k) m.push(T(0.5));
+    const T nan = std::numeric_limits<T>::quiet_NaN();
+    const T inf = std::numeric_limits<T>::infinity();
+    bool ok = true;
+    for (int k = 0; k < 4; ++k) ok = ok && (m.push(k % 2 ? inf : nan) == T(0.5));
+    CHECK(ok, "NaN／Inf 連續 4 筆也不外洩（以上一筆輸出代替）");
+    CHECK(m.nonFiniteCount() == 4, "NaN／Inf 計數");
+    CHECK(m.push(T(0.5)) == T(0.5), "之後恢復");
+    MedianWindow<T, 5> f;  // 還沒有輸出就收到 NaN → 0
+    CHECK(f.push(nan) == T(0), "開頭 NaN → 0");
+  }
+}
+
+static void testMedianWindow() {
+  testMedianWindowT<float>("float");
+  testMedianWindowT<double>("double");
+  std::printf("ST-MEDIAN-AXES\n");
+  // 每軸獨立：X 軸爆值不影響 Y 軸
+  MedianWindow<float, 5> a, b;
+  for (int k = 0; k < 10; ++k) {
+    a.push(0.0f);
+    b.push(1.0f);
+  }
+  a.push(30.0f);
+  CHECK(a.push(0.0f) == 0.0f && b.push(1.0f) == 1.0f, "兩個視窗互不影響");
+}
+
+//! 離台純陀螺：自由飛 w=(0,0,0) 一段後，在 Y 軸注入 n 拍 30 rad/s，回傳 tilt。
+static float spikeTilt(int n) {
+  Sim s;
+  s.est.setOnPad(true);
+  const float f0[3] = {G, 0, 0};
+  const float w0[3] = {0, 0, 0};
+  s.pad(1.0, f0, w0);
+  s.est.setOnPad(false);
+  const float f[3] = {0, 0, 0};
+  const float ws[3] = {0, 30.0f, 0};
+  for (int k = 0; k < 100; ++k) s.tick(f, w0);
+  for (int k = 0; k < n; ++k) s.tick(f, ws);
+  for (int k = 0; k < 20; ++k) s.tick(f, w0);
+  return s.out.tilt_rad;
+}
+
+static void testGyroMedianIntegration() {
+  std::printf("ST-EST-GYRO-MEDIAN（Issue #71）\n");
+  // 沒濾波時 1 拍 30 rad/s × 1 ms ＝ 0.03 rad（1.7°）；有濾波應為 0
+  CHECK(spikeTilt(1) < 1e-6f, "單筆爆值：tilt 不動");
+  CHECK(spikeTilt(2) < 1e-6f, "連續 2 筆爆值：tilt 不動");
+  // 連續 3 筆：爆值整段通過（晚 2 筆）＝ 3 × 0.03 ＝ 0.09 rad（已知極限，文件化）
+  const float t3 = spikeTilt(3);
+  CHECK(t3 > 0.085f && t3 < 0.095f, "連續 3 筆爆值通過：tilt ≈ 0.09 rad（已知極限）");
+
+  // 乾淨訊號只落後 2 筆：階躍 0 → 0.1 rad/s，1000 拍後 tilt = 0.1 × (1 − 0.002)
+  {
+    Sim s;
+    s.est.setOnPad(true);
+    const float f0[3] = {G, 0, 0};
+    const float w0[3] = {0, 0, 0};
+    s.pad(1.0, f0, w0);
+    s.est.setOnPad(false);
+    const float w[3] = {0, 0.1f, 0};
+    const float f[3] = {0, 0, 0};
+    for (int k = 0; k < 1000; ++k) s.tick(f, w);
+    CHECK(std::fabs(s.out.tilt_rad - 0.0998f) < 2e-5f, "乾淨階躍：積分少 2 筆（0.0998 rad）");
+  }
+  // 濾波在墊上零偏平均之前：對準期間單筆 100 rad/s 爆值不污染零偏（未濾波會得 0.2 rad/s）
+  {
+    Sim s;
+    s.est.setOnPad(true);
+    const float f0[3] = {G, 0, 0};
+    const float w[3] = {0.002f, -0.001f, 0.0005f};
+    const float wBad[3] = {100.0f, 100.0f, 100.0f};
+    for (int k = 0; k < 200; ++k) s.tick(f0, w, (k % 10) == 0, 50.0f);
+    s.tick(f0, wBad, false);
+    s.tick(f0, wBad, false);  // 連續 2 筆
+    for (int k = 0; k < 1200; ++k) s.tick(f0, w, (k % 10) == 0, 50.0f);
+    CHECK(s.est.diag().aligned, "對準完成");
+    CHECK(std::fabs(s.est.diag().gyroBias_rads[0] - 0.002f) < 2e-4f, "爆值不污染零偏 x");
+    CHECK(std::fabs(s.est.diag().gyroBias_rads[1] + 0.001f) < 2e-4f, "爆值不污染零偏 y");
+    CHECK(s.out.tilt_rad < 1e-3f, "對準後 tilt 仍 ≈ 0");
+  }
+  // NaN：不讓姿態變 NaN
+  {
+    Sim s;
+    s.est.setOnPad(true);
+    const float f0[3] = {G, 0, 0};
+    const float w0[3] = {0, 0, 0};
+    s.pad(1.0, f0, w0);
+    s.est.setOnPad(false);
+    const float wn[3] = {std::numeric_limits<float>::quiet_NaN(), 0, 0};
+    const float f[3] = {0, 0, 0};
+    for (int k = 0; k < 3; ++k) s.tick(f, wn);
+    for (int k = 0; k < 10; ++k) s.tick(f, w0);
+    CHECK(std::isfinite(s.out.tilt_rad) && std::isfinite(s.out.q_wxyz[0]), "陀螺 NaN 後姿態仍是有限值");
+    CHECK(s.est.diag().gyroNonFiniteCount == 3, "NaN 計 3 筆（3 軸中只有 x 軸壞，3 筆）");
+  }
+  // 飽和旗標直通（濾波不吞 gyroSat）
+  {
+    Sim s;
+    s.est.setOnPad(true);
+    const float f0[3] = {G, 0, 0};
+    const float w0[3] = {0, 0, 0};
+    s.pad(1.0, f0, w0);
+    ImuIn im;
+    im.t_s = s.t + DT;
+    im.seq = ++s.imuSeq;
+    im.valid = true;
+    im.acc_mps2[0] = G;
+    im.gyroSat = true;
+    s.est.pushImu(im);
+    s.t += DT;
+    s.est.step(s.t, s.out);
+    CHECK(s.out.gyroSat, "gyroSat 旗標直通");
+  }
+}
+
 int main() {
   testPadAlign();
   testTiltAlign();
@@ -178,6 +367,8 @@ int main() {
   testVerticalKf();
   testImuStale();
   testBaroOutlier();
+  testMedianWindow();
+  testGyroMedianIntegration();
   if (g_fail) {
     std::printf("EstimatorCore: FAIL (%d)\n", g_fail);
     return 1;
