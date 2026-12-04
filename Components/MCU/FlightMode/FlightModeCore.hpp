@@ -81,7 +81,7 @@ struct FmParams {
   float t_sep_backup_s = 3.0f;     //!< FM-12 進 COAST 後 3 s 分離（Edward 授權，Issue #73；原 4 s）
   float t_sep_fail_s = 5.0f;       //!< FM-13／17 下令後開關仍通 → SEP_FAIL
   float t_chute_ds_s = 1.1f;       //!< FM-14 分離下令後下級開傘（Edward 授權，Issue #73；原 3.1 s）
-  float t_chute_us_s = 3.2f;       //!< FM-18 上級開傘
+  float t_chute_us_s = 1.5f;       //!< FM-18 上級開傘（從上級看到分離開關斷開起算；Edward 授權，Issue #79；原 3.2 s）
   float t_land_max_s = 50.0f;      //!< FM-15 著陸備援（離台起算）
   float tilt_abort_rad = 0.5235988f;   //!< FM-06 30°
   float rate_abort_rads = 1.7453293f;  //!< FM-06 100°/s
