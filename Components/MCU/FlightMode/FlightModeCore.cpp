@@ -424,7 +424,7 @@ void FlightModeCore::advanceUs(const FmInputs& in, double t, FmOutputs& out) {
 // repo 差異：上下級沒有通訊（Edward 2026-11-14）。SSS 從級間鏈路收的 sep_cmd／t_sep_cmd／us_inhibit 都沒有，
 // 上級唯一的分離證據是自己的分離開關：開關斷 → 當作已分離，開傘計時從「開關斷」起算（SSS 從下級下令起算，
 // 差一個舵機放開的時間）。
-// ⚠️ 問題表 P-1：沒有鏈路，上級分不出「墊上被碰開（假分）」和「真的分離」，墊上碰開會在 3.2 s 後開上級傘。
+// ⚠️ 問題表 P-1：沒有鏈路，上級分不出「墊上被碰開（假分）」和「真的分離」，墊上碰開會在 1.5 s 後開上級傘。
 //    硬體要解（例如分離開關要有機械保險到離軌才解除，或上級加 IMU 自己確認離台），見 README。
 void FlightModeCore::tickUs(const FmInputs& in, const FmGroundCmd& cmd, FmOutputs& out) {
   const double t = in.t_s;

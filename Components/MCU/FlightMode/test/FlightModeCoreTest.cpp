@@ -29,7 +29,7 @@ struct Sim {
   int nSep = 0, nChuteDs = 0, nChuteUs = 0, nSide = 0;
   int ev[16] = {};
   uint8_t lastMask = 0;
-  double tSep = -1, tChuteDs = -1;
+  double tSep = -1, tChuteDs = -1, tChuteUs = -1;
 
   explicit Sim(FmRole r = FmRole::DS) {
     c.setRole(r);
@@ -44,7 +44,7 @@ struct Sim {
       if (o.sepFire) { ++nSep; lastMask = o.sepMask; if (tSep < 0) tSep = t; }
       if (o.chuteDs) { ++nChuteDs; if (tChuteDs < 0) tChuteDs = t; }
       if (o.chuteDsSide) ++nSide;
-      if (o.chuteUs) ++nChuteUs;
+      if (o.chuteUs) { ++nChuteUs; if (tChuteUs < 0) tChuteUs = t; }
       t = std::round((t + 1e-3) * 1e6) / 1e6;  // 不累積浮點誤差
     }
   }
@@ -196,13 +196,13 @@ static void cpFinalCountdown() {
   }
 }
 
-// ---------------------------------------------------------------- Issue #73：預設計時常數（Edward 授權改值，上級維持 3.2）
+// ---------------------------------------------------------------- 預設計時常數（Edward 授權改值：#73 下級、#79 上級）
 static void cpParamDefaults() {
   std::printf("CP-PARAM-DEFAULTS（t_sep_backup_s／t_chute_ds_s／t_chute_us_s）\n");
   const FmParams p;
   CHECK(std::fabs(p.t_sep_backup_s - 3.0f) < 1e-6f, "t_sep_backup_s 預設 3.0");
   CHECK(std::fabs(p.t_chute_ds_s - 1.1f) < 1e-6f, "t_chute_ds_s 預設 1.1");
-  CHECK(std::fabs(p.t_chute_us_s - 3.2f) < 1e-6f, "t_chute_us_s 維持 3.2");
+  CHECK(std::fabs(p.t_chute_us_s - 1.5f) < 1e-6f, "t_chute_us_s 預設 1.5");
 }
 
 // ---------------------------------------------------------------- 標稱剖面 FM-07→12
@@ -531,7 +531,7 @@ static void cpLandMax() {
 
 // ---------------------------------------------------------------- FM-18：上級
 static void cpUs() {
-  std::printf("CP-US（上級：開關斷 → 3.2 s 開傘 → 著地）\n");
+  std::printf("CP-US（上級：開關斷 → 1.5 s 開傘 → 著地）\n");
   Sim s(FmRole::US);
   s.step(1000);
   CHECK(s.o.mode == FmMode::US_WAIT, "開關沒斷 → US_WAIT");
@@ -539,10 +539,12 @@ static void cpUs() {
   const double tOpen = s.t;
   s.step();
   CHECK(s.o.mode == FmMode::US_COAST, "開關斷 → US_COAST");
-  s.step(3300);
-  CHECK(s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE, "3.2 s 開上級傘、只一次");
+  s.step(1499);
+  CHECK(s.nChuteUs == 0, "1.5 s 前不開上級傘");
+  s.step(10);
+  CHECK(s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE, "1.5 s 開上級傘、只一次");
+  CHECK(std::fabs(s.tChuteUs - (tOpen + 1.5)) <= 2e-3, "開傘時刻＝開關斷 + 1.5 s");
   CHECK(s.n(FmEvent::CMD_CHUTE_US) == 1, "記 CMD_CHUTE_US");
-  (void)tOpen;
   s.in.contact_us = true;
   s.step();
   CHECK(s.o.mode == FmMode::US_LANDED, "著地 → US_LANDED");
