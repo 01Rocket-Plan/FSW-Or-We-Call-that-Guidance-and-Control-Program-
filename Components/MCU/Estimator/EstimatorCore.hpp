@@ -10,13 +10,22 @@
 // 墊上靜置比力（機體系）= (+g, 0, 0)。
 //
 // 輸入的 IMU 已由 ImuDriver 用 prmDb 的 DCM 轉到機體系；這裡不再轉軸。
+
+// Issue #71：每筆新 IMU 樣本的陀螺三軸先各自過 5 筆中位數視窗（MedianWindow.hpp），
+// 再進墊上零偏平均、零偏追蹤與姿態積分（濾波在這三者之前）。加速度不濾波。
 // ======================================================================
 #ifndef COMPONENTS_MCU_ESTIMATOR_ESTIMATORCORE_HPP
 #define COMPONENTS_MCU_ESTIMATOR_ESTIMATORCORE_HPP
 
 #include <cstdint>
 
+#include "Components/MCU/Estimator/MedianWindow.hpp"
+
 namespace Mcu {
+
+//! Issue #71：陀螺輸入的中位數視窗（每軸獨立、編譯期常數、奇數）。
+//! 視窗 5 筆 → 輸出落後 2 筆、只擋得住連續 2 筆爆值。細節見 MedianWindow.hpp。
+constexpr unsigned kGyroMedianWindow = 5;
 
 //! 可由 prmDb 改的數字。預設值見 README「參數」表。
 struct EstimatorParams {
@@ -76,6 +85,7 @@ struct EstimatorDiag {
   float altRef_m = 0.0f;
   uint32_t baroRejectCount = 0;
   uint32_t imuStaleCount = 0;   //!< 新鮮→不新鮮 的次數
+  uint32_t gyroNonFiniteCount = 0;  //!< 陀螺 NaN／Inf 樣本數（Issue #71，已用上一筆輸出代替）
 };
 
 class EstimatorCore {
@@ -139,6 +149,10 @@ class EstimatorCore {
   bool m_wasFresh;
   uint32_t m_seq;
   float m_aU;
+
+  // Issue #71：陀螺中位數濾波（每軸一個視窗）與其最新輸出
+  MedianWindow<float, kGyroMedianWindow> m_gyroMed[3];
+  float m_gyroFilt[3];  //!< 濾波後陀螺（每筆新 IMU 樣本更新一次；零偏扣除之前）
 };
 
 }  // namespace Mcu
