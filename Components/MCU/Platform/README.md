@@ -16,7 +16,7 @@
 | 重開機原因 | 固定 `POWER_ON` | `esp_reset_reason()` → `WATCHDOG`／`BROWNOUT`／`PANIC`… |
 | 迴圈間隔 | 兩拍間隔 > `overrun_s`（1.5 ms）記一次超時 | 同左 |
 
-異常重開（WATCHDOG／BROWNOUT／PANIC）會發 `AbnormalReset` 事件。**要不要進安全態由 FlightMode 決定（FM-20）**，Platform 只回報。
+異常重開（WATCHDOG／BROWNOUT／PANIC，`isAbnormalReset()`）會發 `AbnormalReset` 事件。Platform 只回報；拓樸設定階段把 `resetCause()` 交給 FlightMode，由 FlightMode 走 **FM-20 重啟恢復**（舵機回中 → 清過期佇列 → 積分歸零 → 用新值重算；**管線清空後重算，不重設飛行狀態**，Issue #81，見 FlightMode README）。正常 `POWER_ON` 不走恢復。
 
 ## 遙測／事件／指令
 - 遙測（1 Hz）：`resetReason`、`ticks`、`overruns`、`maxLoopDt_s`

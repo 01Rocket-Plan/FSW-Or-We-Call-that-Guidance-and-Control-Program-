@@ -112,3 +112,6 @@ SSS 舊版 `gnc/app.py` 的偏航軸有兩個 bug：阻尼用晶片 `gz`（＝�
 - 增益沒經 HIL 調；SSS COVER5 是用同一組數字跑的。
 - 舵權表放在 Controller（`modeAllowsClosedLoop`），因為 `ModePort` 只帶模式、不帶舵權。若 Edward 想由 FlightMode 直接下舵權，要改 RocketTypes 加一個 authority 埠。
 - 發射參考：可閉環卻從沒捕捉到參考時（整段 BOOST 都 `imuValid == false`）暫定退回世界垂直；若要改成「在 COAST 第一個合格拍捕捉」，等 Edward 決定。
+
+## FM-20 重啟恢復（Issue #81）
+`recoveryCenter()`：丟掉過期 StateOut、下一拍鎖中位一次（`NO_STATE`）；`flushStale()`：只丟過期 StateOut。純 PD 沒有積分；不動發射參考與模式（測試 `ST-CTL-FM20-CENTER`）。

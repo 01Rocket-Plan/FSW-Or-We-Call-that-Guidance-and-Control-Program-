@@ -341,6 +341,52 @@ static void testLaunchRefCaptureRules() {
   }
 }
 
+// FM-20 重啟恢復（Issue #81）：舵機回中一拍、丟過期 StateOut；純 PD 沒有積分；不動發射參考與模式
+static void testRecoveryCenter() {
+  std::printf("ST-CTL-FM20-CENTER（Issue #81）\n");
+  const float w0[3] = {0, 0, 0};
+  float q[4];
+  qPadThen(1, 5.0f * kDeg, q);
+  float q2[4];
+  qPadThen(1, 8.0f * kDeg, q2);
+  FinOut o;
+  ControllerCore c;
+  c.setMode(CtlMode::BOOST_ACTIVE);
+  c.pushState(st(1.0, q, w0));
+  c.step(1.0, o);
+  CHECK(!o.lockNeutral && c.launchRefCaptured(), "前提：閉環、已捕捉發射參考");
+  const float r0 = c.launchRef()[0], r1 = c.launchRef()[1], r2 = c.launchRef()[2];
+
+  c.recoveryCenter();
+  c.pushState(st(1.001, q2, w0));  // 新值（姿態跳 3°）
+  c.step(1.001, o);
+  CHECK(o.lockNeutral && o.reason == HoldReason::NO_STATE, "恢復那一拍鎖中位（先回中）");
+  for (float f : o.fin_rad) CHECK(f == 0.0f, "那一拍四片 0");
+  c.pushState(st(1.002, q2, w0));
+  c.step(1.002, o);
+  CHECK(!o.lockNeutral && o.reason == HoldReason::NONE, "下一拍用新值照常閉環");
+  CHECK(std::fabs(o.fin_rad[0]) > 1e-3f, "新值（跳 3°）算出舵量（瞬時跳值，預期）");
+  CHECK(c.launchRefCaptured() && c.launchRef()[0] == r0 && c.launchRef()[1] == r1 && c.launchRef()[2] == r2,
+        "發射參考不重設（飛行狀態）");
+
+  // flushStale：丟掉過期 StateOut → 沒新值時不閉環（NO_STATE），有新值就照常
+  c.flushStale();
+  c.step(1.003, o);
+  CHECK(o.lockNeutral && o.reason == HoldReason::NO_STATE, "過期 StateOut 丟掉 → 沒新值不閉環");
+  c.pushState(st(1.004, q2, w0));
+  c.step(1.004, o);
+  CHECK(!o.lockNeutral, "新值進來就恢復");
+  // 模式不動：COAST 仍可閉環、PRE_LAUNCH 規則照舊
+  c.setMode(CtlMode::COAST);
+  c.recoveryCenter();
+  c.pushState(st(1.005, q2, w0));
+  c.step(1.005, o);
+  CHECK(o.lockNeutral, "COAST 恢復拍鎖中位一次");
+  c.pushState(st(1.006, q2, w0));
+  c.step(1.006, o);
+  CHECK(!o.lockNeutral, "COAST 下一拍照常閉環（模式沒被重設）");
+}
+
 int main() {
   testSignAndMix();
   testDamping();
@@ -350,6 +396,7 @@ int main() {
   testLaunchRefPullBack();
   testLaunchRefVerticalEqualsLegacy();
   testLaunchRefCaptureRules();
+  testRecoveryCenter();
   if (g_fail) {
     std::printf("ControllerCore: FAIL (%d)\n", g_fail);
     return 1;

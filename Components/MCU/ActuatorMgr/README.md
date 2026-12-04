@@ -83,3 +83,6 @@ ActuatorMgrCore: PASS
 1. `uvLockLevel` 預設 `UV_SHED`（WARN 不鎖）——對嗎？
 2. `sepStagger_s` 的 Δ 要多少？目前 0（同時）。
 3. `usPerRad` 用的是 180° 行程假設，冷測量完要改。
+
+## FM-20 重啟恢復（Issue #81）
+`flushServoStale()`：丟掉過期 FinCmd 與速率限制狀態 → 下一拍鎖中位（`NO_CMD`）、四路回中。**分離路不動**（待送遮罩、SepCmd 序號、錯開計時；測試 `ST-ACT-FM20-FLUSH`）。

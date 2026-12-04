@@ -7,7 +7,7 @@
 //
 // 1:1 移植 SSS（2026-11-09 版，行號以那版為準）。與 SSS 不同處標「repo 差異」。
 // 分離開關、著地接觸在這裡只是輸入；SIL／SSS 用模擬值餵，硬體照這份邏輯做。
-// 還沒填：FM-20（重啟規則待定）。
+// FM-20 重啟恢復：restartRecovery()＝管線清空後重算，不重設飛行狀態（Edward 2026-12-04 授權，Issue #81）。
 // ======================================================================
 #include "Components/MCU/FlightMode/FlightModeCore.hpp"
 
@@ -80,6 +80,40 @@ void FlightModeCore::setRole(FmRole r) {
 
 void FlightModeCore::addEvent(FmOutputs& out, FmEvent e) {
   if (out.nEvents < kFmMaxEvents) out.events[out.nEvents++] = e;
+}
+
+void FlightModeCore::addStep(FmRecovery& rep, FmRecoveryStep st) {
+  if (rep.nSteps < kFmRecoverySteps) rep.steps[rep.nSteps++] = st;
+}
+
+// [FM-20] 重啟恢復（Edward 2026-12-04 授權，Issue #81；同日更正語意）：
+//   「繼舵機回中後，清空佇列與所有排程把飽和的積分削掉，然後重新開始」。
+// ＝ 把壞掉的管線佇列清空、再輸入新鮮的數值重算一次；**不是重設飛行狀態**：
+// m_s（模式、計時、FIRE 閂、待送脈衝、已下令／中止／禁傘記憶）一個欄位都不動。
+// 不讀、不改 NvFlags；階段（phase）這次不寫（Edward：先不做）。
+bool FlightModeCore::restartRecovery(ResetCause cause, IRecoveryHooks* hooks, FmRecovery& rep, bool force) {
+  rep = FmRecovery();
+  rep.cause = cause;
+  if (!force && !isAbnormalReset(cause)) return false;  // 正常 POWER_ON 等：不走恢復
+  rep.ran = true;
+  rep.msg = (cause == ResetCause::BROWNOUT) ? FmRestartMsg::CHECK_POWER : FmRestartMsg::MCU_RESTARTING;
+
+  // 1) 舵機回中：管線端先回中；本核恢復後第一拍舵權固定 CENTER
+  if (hooks != nullptr) hooks->centerServos();
+  m_centerHold = true;
+  addStep(rep, FmRecoveryStep::CENTER_SERVOS);
+
+  // 2) 清掉過期佇列／視窗／舵機排程（管線端；不含分離、開傘）
+  if (hooks != nullptr) hooks->flushQueues();
+  addStep(rep, FmRecoveryStep::FLUSH_QUEUES);
+
+  // 3) 積分類累計歸零（管線端）
+  if (hooks != nullptr) hooks->clearIntegrators();
+  addStep(rep, FmRecoveryStep::CLEAR_INTEGRATORS);
+
+  // 4) 用新鮮值繼續算：下一拍起照原本邏輯（FmState 原樣）
+  addStep(rep, FmRecoveryStep::RESUME);
+  return true;
 }
 
 void FlightModeCore::setDs(FmMode m, FmOutputs& out) {
@@ -281,6 +315,10 @@ void FlightModeCore::tick(const FmInputs& in, const FmGroundCmd& cmd, FmOutputs&
   out.chuteDs = m_s.pulse_chute_ds;
   out.chuteDsSide = m_s.pulse_chute_ds && m_s.ds == FmMode::SEP_FAIL;
   out.chuteUs = false;  // DS 部署不開上級傘
+  if (m_centerHold) {  // [FM-20] 重啟恢復後第一拍：舵機回中
+    out.authority = FmAuthority::CENTER;
+    m_centerHold = false;
+  }
 }
 
 void FlightModeCore::enterLiftoff(double t, FmOutputs& out) {
@@ -406,7 +444,8 @@ void FlightModeCore::tickUs(const FmInputs& in, const FmGroundCmd& cmd, FmOutput
     advanceUs(in, t, out);
   }
   out.mode = m_s.us;
-  out.authority = FmAuthority::CENTER;
+  out.authority = FmAuthority::CENTER;  // 上級沒有舵；[FM-20] 回中本來就成立
+  m_centerHold = false;
   out.chuteUs = m_s.pulse_chute_us;
 }
 

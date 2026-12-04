@@ -25,8 +25,7 @@ bool PlatformCore::tick(double now_s) {
 }
 
 bool PlatformCore::abnormalReset() const {
-  const ResetCause r = m_hal->resetReason();
-  return r == ResetCause::WATCHDOG || r == ResetCause::BROWNOUT || r == ResetCause::PANIC;
+  return isAbnormalReset(m_hal->resetReason());
 }
 
 }  // namespace Mcu

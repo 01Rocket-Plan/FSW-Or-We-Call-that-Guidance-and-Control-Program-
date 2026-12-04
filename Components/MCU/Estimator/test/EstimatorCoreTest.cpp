@@ -359,6 +359,92 @@ static void testGyroMedianIntegration() {
   }
 }
 
+// FM-20 重啟恢復（Issue #81）：管線清空後重算；不重設姿態／速度／零偏
+static void testRecoveryFlush() {
+  std::printf("ST-EST-FM20-FLUSH（Issue #81）\n");
+  const float f0[3] = {G, 0, 0};
+  const float w0[3] = {0, 0.003f, 0};  // 墊上有零偏 0.003 rad/s（零偏不能被清）
+  const float wRun[3] = {0, 0.1f, 0};
+  const float fFly[3] = {0, 0, 0};
+  auto buildFlying = [&](Sim& s) {
+    s.est.setOnPad(true);
+    s.pad(1.0, f0, w0);
+    s.est.setOnPad(false);
+    for (int k = 0; k < 500; ++k) s.tick(fFly, wRun);  // 視窗裡全是 0.1 rad/s
+  };
+  Sim a, b;  // a：恢復；b：對照（不恢復）
+  buildFlying(a);
+  buildFlying(b);
+  const float tilt0 = a.out.tilt_rad;
+  float q0[4];
+  for (int i = 0; i < 4; ++i) q0[i] = a.out.q_wxyz[i];
+  const float bias0 = a.est.diag().gyroBias_rads[1];
+  const float vu0 = a.out.vel_enu_mps[2];
+  const float alt0 = a.out.alt_m;
+  CHECK(tilt0 > 0.04f, "前提：飛行中姿態已有傾角");
+
+  a.est.flushStale();
+  // 沒有新樣本的那一拍：過期樣本被丟掉 → imuValid=false；氣壓也丟 → baroAge 很大
+  a.t += DT;
+  a.est.step(a.t, a.out);
+  CHECK(!a.out.imuValid, "清空後沒新樣本 → imuValid=false（不拿過期資料算）");
+  CHECK(a.out.baroAge_s > 1.0e5f, "過期氣壓樣本已丟");
+  // 飛行狀態一個都沒重設
+  CHECK(std::fabs(a.out.tilt_rad - tilt0) < 1e-6f, "姿態（tilt）不重設");
+  bool qSame = true;
+  for (int i = 0; i < 4; ++i) qSame = qSame && std::fabs(a.out.q_wxyz[i] - q0[i]) < 1e-6f;
+  CHECK(qSame, "四元數不重設");
+  CHECK(std::fabs(bias0 - 0.003f) < 2e-4f, "前提：零偏已追到 0.003");
+  CHECK(a.est.diag().gyroBias_rads[1] == bias0, "陀螺零偏不重設");
+  CHECK(std::fabs(a.out.vel_enu_mps[2] - vu0) < 1e-4f && std::fabs(a.out.alt_m - alt0) < 1e-3f, "垂直 KF 不重設");
+  CHECK(a.est.diag().aligned, "已對準旗標不清");
+
+  // 視窗重新暖機：清空後第一筆 5 rad/s 爆值「直通」（前 4 筆直通）；對照組的滿視窗會把它濾掉
+  const float wSpike[3] = {0, 5.0f, 0};
+  a.tick(fFly, wSpike);
+  b.tick(fFly, wSpike);
+  CHECK(a.out.rate_body_rads[1] > 4.5f, "清空後第一筆直通（瞬時跳值，預期）");
+  CHECK(b.out.rate_body_rads[1] < 0.5f, "對照：沒清空時滿視窗把單筆爆值濾掉");
+  CHECK(a.out.imuValid, "新鮮樣本進來 → imuValid 恢復");
+  for (int k = 0; k < 3; ++k) a.tick(fFly, wRun);  // 第 2～4 筆
+  CHECK(std::fabs(a.out.rate_body_rads[1] - (0.1f - bias0)) < 1e-4f, "第 2～4 筆也是直通");
+  a.tick(fFly, wRun);  // 第 5 筆起取中位數：{5, .1, .1, .1, .1} → 0.1
+  CHECK(std::fabs(a.out.rate_body_rads[1] - (0.1f - bias0)) < 1e-4f, "第 5 筆起中位數把單筆爆值剔掉（沒誤刪新值）");
+  CHECK(std::isfinite(a.out.tilt_rad) && std::isfinite(a.out.q_wxyz[0]), "之後姿態仍是有限值");
+
+  // 累計：對準中途清掉累加 → 要重新累積滿 padAlign_s 才對準
+  {
+    Sim c, d;
+    c.est.setOnPad(true);
+    d.est.setOnPad(true);
+    c.pad(0.3, f0, w0);
+    d.pad(0.3, f0, w0);
+    c.est.clearAccumulators();
+    c.pad(0.3, f0, w0);
+    d.pad(0.3, f0, w0);
+    CHECK(d.est.diag().aligned, "對照：累計 0.6 s 已對準");
+    CHECK(!c.est.diag().aligned, "清掉累加後重新累積，0.3 s 還沒對準");
+    c.pad(0.3, f0, w0);
+    CHECK(c.est.diag().aligned, "再累積到 0.5 s 以上就對準");
+  }
+  // 計數不倒退：NaN 計數在視窗 reset 後仍累計
+  {
+    Sim e;
+    e.est.setOnPad(true);
+    e.pad(1.0, f0, w0);
+    e.est.setOnPad(false);
+    const float wn[3] = {std::numeric_limits<float>::quiet_NaN(), 0, 0};
+    e.tick(fFly, wn);
+    e.tick(fFly, wn);
+    CHECK(e.est.diag().gyroNonFiniteCount == 2, "前提：NaN 2 筆");
+    e.est.flushStale();
+    e.tick(fFly, w0);
+    CHECK(e.est.diag().gyroNonFiniteCount == 2, "flush 後計數不倒退");
+    e.tick(fFly, wn);
+    CHECK(e.est.diag().gyroNonFiniteCount == 3, "之後繼續累計");
+  }
+}
+
 int main() {
   testPadAlign();
   testTiltAlign();
@@ -369,6 +455,7 @@ int main() {
   testBaroOutlier();
   testMedianWindow();
   testGyroMedianIntegration();
+  testRecoveryFlush();
   if (g_fail) {
     std::printf("EstimatorCore: FAIL (%d)\n", g_fail);
     return 1;

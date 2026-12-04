@@ -42,7 +42,7 @@ module Mcu {
     @ → nvFlags：DS 傘已下令（set-only 閂鎖）
     output port dsChuteCommandedOut: Power.DsChuteCommanded
 
-    @ → nvFlags：讀／寫飛行階段（MCU 重啟後恢復用；[FM-20]）
+    @ → nvFlags：讀／寫飛行階段（[FM-20] 預留；Issue #81 規則不寫 phase，目前沒用）
     output port phaseGetOut: Power.PhaseGet
     output port phaseSetOut: Power.PhaseSet
 
@@ -64,7 +64,15 @@ module Mcu {
     event SepCommanded(mask: U8) severity activity high format "FlightMode 下令分離 mask=0x{x}"
     event ChuteDsCommanded() severity activity high format "FlightMode 下令下級開傘"
     event ChuteUsCommanded() severity activity high format "FlightMode 下令上級開傘"
-    event LogicIncomplete() severity warning high format "FlightMode 未填 FM-20（重啟恢復規則待定）；中止指令來源 PIL 接"
+    event LogicIncomplete() severity warning high format "FlightMode 中止指令來源 PIL 接（FM-04）"
+
+    @ [FM-20] 看門狗／例外重開 → 已走重啟恢復（舵機回中 → 清掉過期佇列／視窗 → 積分歸零 → 用新值重算；飛行狀態不動）
+    event RestartRecovery(reason: ResetReason) severity warning high \
+      format "MCU 斷訊，正在重啟（{}）：舵機回中、清掉過期佇列、積分歸零、新值重算（FM-20）"
+
+    @ [FM-20] 欠壓重開 → 已走重啟恢復；地面站只需檢查接線／電力
+    event RestartCheckPower(reason: ResetReason) severity warning high \
+      format "請檢查接線或電力系統（MCU 欠壓重開 {}；已走 FM-20 重啟恢復）"
 
     @ 部署角色：DsMcu 設 DS、UsMcu 設 US
     param role: FmRoleId default FmRoleId.DS

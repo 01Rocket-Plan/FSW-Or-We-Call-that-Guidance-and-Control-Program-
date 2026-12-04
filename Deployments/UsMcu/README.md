@@ -29,7 +29,7 @@ SIL 開機在 `loadParameters()` 之後自動 `sdLogger.startLogging(US_LOG)`（
 ## SIL 實跑結果（3 s）
 ```
 SdLoggerSim READY
-FlightMode 未填 FM-20（重啟恢復規則待定）；中止指令來源 PIL 接
+FlightMode 中止指令來源 PIL 接（FM-04）            ← FM-20 已填（Issue #81，管線清空後重算）；SIL 是 POWER_ON，不走重啟恢復
 Platform 開機 reset=POWER_ON
 UsDht22Sim OFF -> INIT -> SELFTEST
 UsMpu6050Sim READY

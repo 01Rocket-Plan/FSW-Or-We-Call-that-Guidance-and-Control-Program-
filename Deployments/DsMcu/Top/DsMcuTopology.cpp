@@ -18,6 +18,23 @@ enum TopologyConstants {
   COMM_PRIORITY = 34,
 };
 
+// [FM-20] 重啟恢復的管線端動作（Issue #81）：只做「舵機回中、清過期佇列、積分歸零」。
+// 不碰 FlightMode 狀態、分離／開傘脈衝與計時、NvFlags 閂鎖（見 FlightModeCore.hpp）。
+// 這裡不是新連線：只是拓樸建立時把幾個元件的公開函式綁給 FlightMode。
+class DsRecoveryHooks final : public Mcu::IRecoveryHooks {
+ public:
+  void centerServos() override {
+    controller.recoveryCenter();     // 控制端：丟掉過期 StateOut，下一拍鎖中位
+    actuatorMgr.flushServoStale();   // 作動端：丟掉過期舵機命令與速率限制狀態（分離路不動）
+  }
+  void flushQueues() override {
+    estimator.flushStale();          // 中位數視窗、過期 IMU／氣壓樣本
+    controller.flushStale();
+  }
+  void clearIntegrators() override { estimator.clearAccumulators(); }
+};
+DsRecoveryHooks recoveryHooks;
+
 void configureTopology() {
   rateGroupDriver.configure(rateGroupDivisorsSet);
   rg1kHz.configure(rg1kHzContext);
@@ -25,6 +42,9 @@ void configureTopology() {
   rg1Hz.configure(rg1HzContext);
   FileHandling::prmDb.configure("DsMcuPrmDb.dat");
   flightMode.setDeploymentRole(Mcu::FmRole::DS);
+  // [FM-20] 上次重開原因交給 FlightMode（異常重開 → 管線清空後重算）。要在 platform.setHal（ESP32）之後。
+  flightMode.setResetCause(platform.resetCause());
+  flightMode.setRecoveryHooks(&recoveryHooks);
 }
 
 void setupTopology(const TopologyState& state) {

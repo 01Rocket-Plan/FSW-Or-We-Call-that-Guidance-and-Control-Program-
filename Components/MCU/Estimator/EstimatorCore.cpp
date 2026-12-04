@@ -42,7 +42,8 @@ EstimatorCore::EstimatorCore()
       m_wasFresh(false),
       m_seq(0),
       m_aU(0),
-      m_gyroFilt{0, 0, 0} {}
+      m_gyroFilt{0, 0, 0},
+      m_gyroNfBase(0) {}
 
 // ---------------------------------------------------------------- 數學
 void EstimatorCore::quatToR(const float q[4], float R[3][3]) {
@@ -200,6 +201,29 @@ void EstimatorCore::kfUpdateVelZero() {
   m_P[1][1] = (1 - k1) * p11;
 }
 
+// ---------------------------------------------------------------- FM-20 重啟恢復（Issue #81）
+void EstimatorCore::flushStale() {
+  for (int i = 0; i < 3; ++i) {
+    m_gyroMed[i].reset();
+    m_gyroFilt[i] = 0.0f;
+  }
+  m_gyroNfBase = m_diag.gyroNonFiniteCount;
+  m_imu = ImuIn();  // valid=false：過期的最新樣本丟掉
+  m_haveImu = false;
+  m_wasFresh = false;
+  m_baro = BaroIn();
+  m_haveBaro = false;
+}
+
+void EstimatorCore::clearAccumulators() {
+  for (int i = 0; i < 3; ++i) {
+    m_fSum[i] = 0.0f;
+    m_wSum[i] = 0.0f;
+  }
+  m_nSum = 0;
+  m_tAlignStart_s = 0.0;
+}
+
 // ---------------------------------------------------------------- 一拍
 void EstimatorCore::step(double now_s, StateOutC& out) {
   // 1. IMU 新鮮度
@@ -221,7 +245,7 @@ void EstimatorCore::step(double now_s, StateOutC& out) {
   if (newImu) {
     for (int i = 0; i < 3; ++i) m_gyroFilt[i] = m_gyroMed[i].push(m_imu.gyro_rads[i]);
     m_diag.gyroNonFiniteCount =
-        m_gyroMed[0].nonFiniteCount() + m_gyroMed[1].nonFiniteCount() + m_gyroMed[2].nonFiniteCount();
+        m_gyroNfBase + m_gyroMed[0].nonFiniteCount() + m_gyroMed[1].nonFiniteCount() + m_gyroMed[2].nonFiniteCount();
   }
   const float* f = m_imu.acc_mps2;
   for (int i = 0; i < 3; ++i) wUnb[i] = m_gyroFilt[i] - m_diag.gyroBias_rads[i];

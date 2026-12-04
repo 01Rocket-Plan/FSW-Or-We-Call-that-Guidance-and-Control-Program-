@@ -181,12 +181,66 @@ static void testSep() {
   }
 }
 
+// FM-20 重啟恢復（Issue #81）：舵機回中、丟過期舵機命令與速率限制狀態；分離路完全不動
+static void testRecoveryFlush() {
+  std::printf("ST-ACT-FM20-FLUSH（Issue #81）\n");
+  ServoOut o;
+  SepOut s;
+  ActuatorMgrCore m;
+  ActuatorMgrParams p;
+  p.sepStagger_s = 0.010f;
+  m.setParams(p);
+  double t = 0;
+  run(m, t, 200, 0.3f, o, s);
+  CHECK(!o.locked && o.pulse_us[0] > 1550, "前提：已打舵");
+  // 排一個待送分離（三顆錯開）：先放第一顆之前就恢復
+  SepIn c;
+  c.seq = 7;
+  c.channelMask = 0x07;
+  c.valid = true;
+  CHECK(m.pushSep(c, t), "收下 SepCmd");
+  const uint8_t pendingBefore = m.pendingSepMask();
+  CHECK(pendingBefore == 0x07, "前提：待送分離遮罩 0x07");
+
+  m.flushServoStale();
+  CHECK(m.pendingSepMask() == pendingBefore, "分離排程不動（待送遮罩原樣）");
+  t += 1e-3;
+  m.step(t, o, s);  // 沒有新 FinCmd：舵機回中
+  CHECK(o.locked && o.reason == LockReason::NO_CMD, "清空後沒新 FinCmd → 鎖中位");
+  for (int i = 0; i < 4; ++i) CHECK(o.pulse_us[i] == 1500, "四路回中位 1500（速率限制狀態歸零）");
+  CHECK(s.send && s.channelMask == 0x01, "分離照送：第一顆（錯開）沒被清掉");
+  // 分離繼續錯開送完
+  uint8_t seen = s.channelMask;
+  for (int k = 0; k < 40; ++k) {
+    t += 1e-3;
+    m.step(t, o, s);
+    if (s.send) seen |= s.channelMask;
+  }
+  CHECK(seen == 0x07 && m.pendingSepMask() == 0, "三顆最後都放了");
+  CHECK(!m.pushSep(c, t), "SepCmd 序號記憶不動：同 seq 仍丟棄（不會重送）");
+  // 新 FinCmd 進來 → 從 0 平滑起步
+  run(m, t, 1, 0.3f, o, s);
+  CHECK(!o.locked && std::abs(static_cast<int>(o.pulse_us[0]) - 1503) <= 1, "新值進來從中位平滑起步");
+  // 速率限制狀態確實歸零：打舵後清空，下一拍馬上來一筆「不鎖」的新 FinCmd（沒經過鎖中位那拍）
+  {
+    ActuatorMgrCore n;
+    double u = 0;
+    run(n, u, 200, 0.3f, o, s);
+    n.flushServoStale();
+    u += 1e-3;
+    n.pushFin(fin(u, 0.3f, -0.3f, -0.3f, 0.3f));
+    n.step(u, o, s);
+    CHECK(!o.locked && std::abs(static_cast<int>(o.pulse_us[0]) - 1503) <= 1, "速率限制狀態歸零：從 0 起步，不是從舊角度");
+  }
+}
+
 int main() {
   testMapAndRate();
   testLimitsAndClamp();
   testDirTrim();
   testLockSources();
   testSep();
+  testRecoveryFlush();
   if (g_fail) {
     std::printf("ActuatorMgrCore: FAIL (%d)\n", g_fail);
     return 1;

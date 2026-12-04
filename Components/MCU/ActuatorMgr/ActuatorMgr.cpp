@@ -113,4 +113,10 @@ void ActuatorMgr::schedIn_handler(FwIndexType, U32) {
   }
 }
 
+void ActuatorMgr::flushServoStale() {
+  this->lock();
+  m_core.flushServoStale();
+  this->unLock();
+}
+
 }  // namespace Mcu

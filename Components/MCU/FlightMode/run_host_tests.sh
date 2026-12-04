@@ -17,3 +17,9 @@ echo "== FlightModeCore host（CXX=$CXX）=="
 $CXX -std=c++14 -Wall -Wextra -Werror -O0 -I"$ROOT" \
   "$HERE/FlightModeCore.cpp" "$HERE/test/FlightModeCoreTest.cpp" -o "$OUT"
 "$OUT"
+# [FM-20] Issue #81：開機警告 LogicIncomplete 不再列 FM-20（只剩中止來源 PIL）
+echo "== CP-LOGIC-INCOMPLETE（FlightMode.fpp）=="
+LI="$(grep -E '^[[:space:]]*event LogicIncomplete' "$HERE/FlightMode.fpp")"
+if [ -z "$LI" ] || echo "$LI" | grep -q 'FM-20'; then echo "  FAIL LogicIncomplete 還列 FM-20（或找不到事件）"; exit 1; fi
+if ! echo "$LI" | grep -q 'PIL'; then echo "  FAIL LogicIncomplete 少了中止來源 PIL"; exit 1; fi
+echo "CP-LOGIC-INCOMPLETE: PASS"

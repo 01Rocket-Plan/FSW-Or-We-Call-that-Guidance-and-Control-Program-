@@ -106,3 +106,7 @@ fpp-check OK
 2. **墊上判斷靠 ModePort**：只認 `PAD_IDLE`／`ARMED`；`HANGFIRE` 合併 RocketTypes PR #26 後可再加。
 3. **跨核**：輸入埠都是 `guarded`（互斥鎖）。若 Platform 把氣壓放 Core 0，鎖會跨核；PIL 量最壞執行時間時要看這把鎖。
 4. 參數未經 HIL 調整。
+
+## FM-20 重啟恢復（Issue #81）
+`flushStale()`：丟掉最新 IMU／氣壓樣本、陀螺中位數視窗重新暖機（前 4 筆直通）；`clearAccumulators()`：墊上對準累加歸零。
+**不重設**姿態、垂直 KF、水平速度、陀螺零偏、氣壓基準。第一個新樣本瞬間跳值是預期的（測試 `ST-EST-FM20-FLUSH`）。

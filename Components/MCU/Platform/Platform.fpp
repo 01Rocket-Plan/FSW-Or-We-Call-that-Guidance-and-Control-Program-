@@ -36,7 +36,7 @@ module Mcu {
 
     event Boot(reason: ResetReason) severity activity high format "Platform 開機 reset={}"
     event AbnormalReset(reason: ResetReason) severity warning high \
-      format "Platform 上次是異常重開（{}）：FlightMode 應進安全態（FM-20）"
+      format "Platform 上次是異常重開（{}）：FlightMode 走重啟恢復（FM-20，管線清空後重算）"
     event LoopOverrun(dt_s: F32) severity warning low format "Platform 1 kHz 迴圈超時 dt_s={}"
 
     @ 清掉 maxLoopDt_s

@@ -4,5 +4,5 @@ set(SOURCE_FILES
   "${CMAKE_CURRENT_LIST_DIR}/FlightMode.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/FlightModeCore.cpp"
 )
-set(MOD_DEPS RocketTypes Components_Power_NvFlags Components_Wireless_UmbilicalLink)
+set(MOD_DEPS RocketTypes Components_Power_NvFlags Components_Wireless_UmbilicalLink Components_MCU_Platform)
 register_fprime_module()
