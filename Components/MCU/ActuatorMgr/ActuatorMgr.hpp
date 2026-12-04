@@ -16,6 +16,10 @@ class ActuatorMgr final : public ActuatorMgrComponentBase {
   explicit ActuatorMgr(const char* compName);
   ~ActuatorMgr() override;
 
+
+  //! [FM-20 重啟恢復，Issue #81] 給部署拓樸的恢復動作呼叫（鎖住元件後轉給 core；詳見 core 標頭）。
+  void flushServoStale();
+
  private:
   void schedIn_handler(FwIndexType portNum, U32 context) override;
   void finCmdIn_handler(FwIndexType portNum, const RocketTypes::FinCmd& c) override;

@@ -101,4 +101,16 @@ void Controller::schedIn_handler(FwIndexType, U32) {
   }
 }
 
+void Controller::recoveryCenter() {
+  this->lock();
+  m_core.recoveryCenter();
+  this->unLock();
+}
+
+void Controller::flushStale() {
+  this->lock();
+  m_core.flushStale();
+  this->unLock();
+}
+
 }  // namespace Mcu

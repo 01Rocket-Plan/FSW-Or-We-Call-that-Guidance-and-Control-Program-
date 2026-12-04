@@ -96,6 +96,14 @@ class ActuatorMgrCore {
   //! 每拍一次。
   void step(double now_s, ServoOut& servo, SepOut& sep);
 
+  //! [FM-20 重啟恢復，Issue #81] 舵機回中、丟掉過期的舵機命令與速率限制狀態（尾翼路）。
+  //! 下一拍鎖中位（NO_CMD），之後等新的 FinCmd。**不碰分離路**：待送分離遮罩、SepCmd 序號、錯開計時都原樣。
+  void flushServoStale() {
+    m_fin = FinIn();
+    m_haveFin = false;
+    for (float& t : m_theta) t = 0.0f;
+  }
+
   uint8_t pendingSepMask() const { return m_sepPending; }
   uint32_t sepDropCount() const { return m_sepDrop; }
 

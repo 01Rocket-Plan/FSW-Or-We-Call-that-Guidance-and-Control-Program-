@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 
 using namespace Mcu;
 
@@ -547,6 +548,231 @@ static void cpUs() {
   CHECK(s.o.mode == FmMode::US_LANDED, "著地 → US_LANDED");
 }
 
+
+// ---------------------------------------------------------------- FM-20 重啟恢復（Issue #81）
+// Edward 2026-12-04 更正：恢復＝管線清空後重算，不是重設飛行狀態。FmState 一個欄位都不能動。
+namespace {
+
+//! 記錄呼叫順序的假管線端
+struct FakeHooks final : IRecoveryHooks {
+  int calls[3] = {0, 0, 0};
+  int order[3] = {-1, -1, -1};  // order[i]＝第 i 個動作是第幾個被叫
+  int seq = 0;
+  void centerServos() override { calls[0]++; order[0] = seq++; }
+  void flushQueues() override { calls[1]++; order[1] = seq++; }
+  void clearIntegrators() override { calls[2]++; order[2] = seq++; }
+  int total() const { return calls[0] + calls[1] + calls[2]; }
+};
+
+//! 一個「飛到一半」的髒狀態：每個欄位都不是初始值（排程、積分、閂鎖、模式、待送脈衝全有東西）。
+FmState dirtyState() {
+  FmState st;
+  st.ds = FmMode::COAST;
+  st.us = FmMode::US_COAST;
+  st.t_fire_s = 1.0;
+  st.t_liftoff_s = 2.0;
+  st.t_coast_s = 3.0;
+  st.t_sep_cmd_s = 4.0;
+  st.t_hi_s = 0.5f;
+  st.t_lo_s = 0.6f;
+  st.t_tilt_s = 0.7f;
+  st.t_rate_s = 0.8f;
+  st.imu_stale_s = 0.9f;
+  st.motor_on = true;
+  st.sep_fired = st.chute_ds_fired = st.chute_us_fired = true;
+  st.abort_done = st.fire_latched = st.us_chute_inhibit = true;
+  st.pulse_sep = st.pulse_chute_ds = st.pulse_chute_us = true;
+  return st;
+}
+
+//! 逐欄比對（含脈衝、motor_on）。FmState 加欄位時這裡也要加。
+bool sameState(const FmState& a, const FmState& b) {
+  return a.ds == b.ds && a.us == b.us && a.t_fire_s == b.t_fire_s && a.t_liftoff_s == b.t_liftoff_s &&
+         a.t_coast_s == b.t_coast_s && a.t_sep_cmd_s == b.t_sep_cmd_s && a.t_hi_s == b.t_hi_s &&
+         a.t_lo_s == b.t_lo_s && a.t_tilt_s == b.t_tilt_s && a.t_rate_s == b.t_rate_s &&
+         a.imu_stale_s == b.imu_stale_s && a.motor_on == b.motor_on && a.sep_fired == b.sep_fired &&
+         a.chute_ds_fired == b.chute_ds_fired && a.chute_us_fired == b.chute_us_fired &&
+         a.abort_done == b.abort_done && a.fire_latched == b.fire_latched &&
+         a.us_chute_inhibit == b.us_chute_inhibit && a.pulse_sep == b.pulse_sep &&
+         a.pulse_chute_ds == b.pulse_chute_ds && a.pulse_chute_us == b.pulse_chute_us;
+}
+
+}  // namespace
+
+static void cpRestartPowerOn() {
+  std::printf("CP-RESTART-POWERON（POWER_ON／SOFTWARE／UNKNOWN 不走恢復：不叫管線、狀態不動）\n");
+  const ResetCause normal[] = {ResetCause::POWER_ON, ResetCause::SOFTWARE, ResetCause::UNKNOWN};
+  for (ResetCause rc : normal) {
+    Sim s;
+    FakeHooks h;
+    s.c.setStateForTest(dirtyState());
+    FmRecovery rep;
+    CHECK(!s.c.restartRecovery(rc, &h, rep), "正常開機回 false");
+    CHECK(!rep.ran && rep.nSteps == 0 && rep.msg == FmRestartMsg::NONE, "正常開機沒有步驟、沒有訊息");
+    CHECK(h.total() == 0, "正常開機不叫任何管線動作");
+    CHECK(!s.c.centerHold(), "正常開機不回中保持");
+    CHECK(sameState(s.c.state(), dirtyState()), "正常開機狀態一欄不動");
+  }
+}
+
+static void cpRestartReasons() {
+  std::printf("CP-RESTART-REASONS（WATCHDOG／PANIC → MCU 斷訊；BROWNOUT → 檢查電力；順序 回中→清佇列→積分→繼續）\n");
+  struct Case { ResetCause rc; FmRestartMsg msg; };
+  const Case cases[] = {{ResetCause::WATCHDOG, FmRestartMsg::MCU_RESTARTING},
+                        {ResetCause::PANIC, FmRestartMsg::MCU_RESTARTING},
+                        {ResetCause::BROWNOUT, FmRestartMsg::CHECK_POWER}};
+  for (const Case& k : cases) {
+    Sim s;
+    FakeHooks h;
+    s.c.setStateForTest(dirtyState());
+    FmRecovery rep;
+    CHECK(s.c.restartRecovery(k.rc, &h, rep), "異常重開回 true");
+    CHECK(rep.ran && rep.cause == k.rc, "記下原因");
+    CHECK(rep.msg == k.msg, "地面站訊息種類對");
+    CHECK(rep.nSteps == kFmRecoverySteps, "四步都做");
+    CHECK(rep.steps[0] == FmRecoveryStep::CENTER_SERVOS, "第 1 步：舵機回中（在清佇列之前）");
+    CHECK(rep.steps[1] == FmRecoveryStep::FLUSH_QUEUES, "第 2 步：清佇列");
+    CHECK(rep.steps[2] == FmRecoveryStep::CLEAR_INTEGRATORS, "第 3 步：積分歸零");
+    CHECK(rep.steps[3] == FmRecoveryStep::RESUME, "第 4 步：用新值繼續");
+    CHECK(h.calls[0] == 1 && h.calls[1] == 1 && h.calls[2] == 1, "三個管線動作各叫一次");
+    CHECK(h.order[0] == 0 && h.order[1] == 1 && h.order[2] == 2, "管線動作順序：回中 → 清佇列 → 積分");
+    CHECK(s.c.centerHold(), "恢復後回中保持到下一拍");
+  }
+  {  // hooks 可為空（UsMcu）；force 不看原因（給「當機／醒來」路徑）
+    Sim s;
+    FmRecovery rep;
+    CHECK(s.c.restartRecovery(ResetCause::WATCHDOG, nullptr, rep), "沒有管線端也能跑");
+    FakeHooks h;
+    Sim s2;
+    CHECK(!s2.c.restartRecovery(ResetCause::POWER_ON, &h, rep), "POWER_ON 預設不走");
+    CHECK(s2.c.restartRecovery(ResetCause::POWER_ON, &h, rep, true), "force＝true 直接走（可呼叫入口）");
+    CHECK(h.calls[0] == 1 && h.calls[1] == 1 && h.calls[2] == 1, "force 也是三個動作各一次");
+  }
+}
+
+static void cpRestartPreserve() {
+  std::printf("CP-RESTART-PRESERVE（飛行狀態原樣：模式、計時、閂鎖、待送脈衝、已下令記憶；DS／US）\n");
+  const FmRole roles[] = {FmRole::DS, FmRole::US};
+  const ResetCause causes[] = {ResetCause::WATCHDOG, ResetCause::BROWNOUT, ResetCause::PANIC, ResetCause::POWER_ON};
+  for (FmRole r : roles) {
+    for (ResetCause rc : causes) {
+      Sim s(r);
+      FakeHooks h;
+      s.c.setStateForTest(dirtyState());
+      FmRecovery rep;
+      (void)s.c.restartRecovery(rc, &h, rep, true);  // force：POWER_ON 也跑一次，狀態同樣不能動
+      CHECK(sameState(s.c.state(), dirtyState()), "FmState 一個欄位都沒動");
+      const FmState& st = s.c.state();
+      CHECK(st.ds == FmMode::COAST && st.us == FmMode::US_COAST, "模式沒被重設");
+      CHECK(st.t_liftoff_s == 2.0 && st.t_coast_s == 3.0 && st.t_sep_cmd_s == 4.0 && st.t_fire_s == 1.0, "飛行計時沒清");
+      CHECK(st.fire_latched && st.sep_fired && st.chute_ds_fired && st.chute_us_fired, "FIRE 閂、已下令記憶沒清");
+      CHECK(st.abort_done && st.us_chute_inhibit, "中止／禁傘記憶沒清");
+      CHECK(st.pulse_sep && st.pulse_chute_ds && st.pulse_chute_us, "待送脈衝沒清");
+      CHECK(s.c.role() == r, "部署角色不變");
+    }
+  }
+}
+
+static void cpRestartCenterHold() {
+  std::printf("CP-RESTART-CENTER（恢復後第一拍舵權 CENTER；第二拍照常；脈衝與模式不受影響）\n");
+  {
+    Sim s;
+    FmState st;
+    st.ds = FmMode::COAST;
+    st.t_coast_s = 0.0;
+    s.c.setStateForTest(st);
+    FmRecovery rep;
+    (void)s.c.restartRecovery(ResetCause::WATCHDOG, nullptr, rep);
+    s.step();
+    CHECK(s.o.authority == FmAuthority::CENTER, "恢復後第一拍舵機回中");
+    CHECK(s.o.mode == FmMode::COAST, "模式照舊 COAST（沒回 PAD_IDLE）");
+    CHECK(!s.c.centerHold(), "回中保持只一拍");
+    s.step();
+    CHECK(s.o.authority == FmAuthority::CLOSED_LOOP, "第二拍照原本邏輯");
+  }
+  {
+    Sim s;  // 對照：沒恢復就是 CLOSED_LOOP
+    FmState st;
+    st.ds = FmMode::COAST;
+    st.t_coast_s = 0.0;
+    s.c.setStateForTest(st);
+    s.step();
+    CHECK(s.o.authority == FmAuthority::CLOSED_LOOP, "對照：沒恢復 COAST 閉環");
+  }
+  {  // 恢復拍剛好該分離：分離脈衝照出（回中只改舵權，不吃脈衝）
+    Sim s;
+    s.t = 3.5;
+    FmState st;
+    st.ds = FmMode::COAST;
+    st.t_coast_s = 0.0;  // 3.5 s ≥ 3.0 s → 該分離
+    s.c.setStateForTest(st);
+    FmRecovery rep;
+    (void)s.c.restartRecovery(ResetCause::PANIC, nullptr, rep);
+    s.step();
+    CHECK(s.o.sepFire && s.o.sepMask == kFmSepMaskAll, "恢復拍照常下令分離");
+    CHECK(s.o.mode == FmMode::SEPARATED, "照常進 SEPARATED");
+    CHECK(s.o.authority == FmAuthority::CENTER, "同一拍舵權仍是 CENTER");
+  }
+}
+
+static void cpRestartThenNormal() {
+  std::printf("CP-RESTART-NORMAL（恢復只差一拍舵權；之後逐拍與沒恢復完全一致：轉移沒有改）\n");
+  const FmRole roles[] = {FmRole::DS, FmRole::US};
+  for (FmRole r : roles) {
+    // a：每隔 1.5 s 恢復一次（飛行中各階段都恢復）；b：從不恢復
+    Sim a(r), b(r);
+    FakeHooks h;
+    bool same = true;
+    int diffAuth = 0;
+    if (r == FmRole::DS) {
+      toArmed(a);
+      toArmed(b);
+      for (Sim* p : {&a, &b}) p->pad(FmPad::COUNTDOWN, 0, 1.0f);
+    }
+    float v = 0.0f;
+    for (int k = 0; k < 20000 && same; ++k) {
+      if (r == FmRole::DS) {
+        if (k == 900) for (Sim* p : {&a, &b}) p->pad(FmPad::IGNITION, FmPad::FLAG_IGNITER_ON);
+        const bool burning = k > 920 && k < 2100;
+        for (Sim* p : {&a, &b}) {
+          p->in.accel_u_mps2 = burning ? 30.0f : (k > 920 ? -9.8f : 0.0f);
+          if (k == 1000) p->umbilicalGone();
+          if (p->tSep > 0 && p->t >= p->tSep + 0.030) p->in.sep_switch_open = true;
+          if (k == 15000) p->in.contact_ds = true;
+        }
+        v += a.in.accel_u_mps2 * 1e-3f;
+        a.in.v_est_mps = b.in.v_est_mps = std::fabs(v);
+      } else {
+        if (k == 5000) a.in.sep_switch_open = b.in.sep_switch_open = true;
+        if (k == 15000) a.in.contact_us = b.in.contact_us = true;
+      }
+      const bool doRec = (k % 1500) == 1499;
+      if (doRec) {
+        FmRecovery rep;
+        (void)a.c.restartRecovery(ResetCause::WATCHDOG, &h, rep);
+      }
+      a.step();
+      b.step();
+      if (a.o.authority != b.o.authority) {
+        ++diffAuth;
+        same = same && doRec && a.o.authority == FmAuthority::CENTER;  // 只有恢復那一拍、且是回中
+      }
+      same = same && a.o.mode == b.o.mode && a.o.sepFire == b.o.sepFire && a.o.sepMask == b.o.sepMask &&
+             a.o.chuteDs == b.o.chuteDs && a.o.chuteDsSide == b.o.chuteDsSide && a.o.chuteUs == b.o.chuteUs &&
+             a.o.nEvents == b.o.nEvents && sameState(a.c.state(), b.c.state());
+    }
+    CHECK(same, "反覆恢復的整段飛行與沒恢復逐拍一致（模式、脈衝、事件、FmState；舵權只差恢復那拍）");
+    if (r == FmRole::DS) CHECK(diffAuth >= 1, "（對照有效）DS 至少有一拍舵權不同");
+    CHECK(a.nSep == b.nSep && a.nChuteDs == b.nChuteDs && a.nChuteUs == b.nChuteUs, "分離、開傘次數一樣");
+    if (r == FmRole::DS) {
+      CHECK(a.nSep == 1 && a.nChuteDs == 1, "分離恰一次、開傘恰一次（恢復不重送）");
+      CHECK(a.ds() == FmMode::LS_LANDED, "照常落地");
+    } else {
+      CHECK(a.nChuteUs == 1 && a.c.state().us == FmMode::US_LANDED, "US 照常開傘一次、落地");
+    }
+  }
+}
+
 int main() {
   cpInterlock();
   cpHangfire();
@@ -570,10 +796,15 @@ int main() {
   cpAbortFollowUp();
   cpLandMax();
   cpUs();
+  cpRestartPowerOn();
+  cpRestartReasons();
+  cpRestartPreserve();
+  cpRestartCenterHold();
+  cpRestartThenNormal();
   if (g_fail) {
     std::printf("FlightModeCore: FAIL (%d)\n", g_fail);
     return 1;
   }
-  std::printf("FlightModeCore: PASS（22 組）\n");
+  std::printf("FlightModeCore: PASS（27 組）\n");
   return 0;
 }

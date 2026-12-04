@@ -19,6 +19,9 @@ class Platform final : public PlatformComponentBase {
   //! 拓樸設定階段呼叫；不呼叫就用內建的 LinuxPlatformHal（SIL）。
   void setHal(IPlatformHal& hal) { m_core.setHal(hal); }
 
+  //! 上次重開原因（拓樸設定階段交給 FlightMode 做 FM-20 重啟恢復；要在 setHal 之後讀）。
+  ResetCause resetCause() const { return m_core.resetReason(); }
+
  private:
   void schedIn_handler(FwIndexType portNum, U32 context) override;
   void CLEAR_MAX_cmdHandler(FwOpcodeType opCode, U32 cmdSeq) override;

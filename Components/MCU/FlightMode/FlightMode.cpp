@@ -2,6 +2,7 @@
 // \title  FlightMode.cpp
 // \author 殼：MCU 組（EdwardWang+Claude）｜邏輯：FlightModeCore（照 SSS，Edward 2026-11-14 授權）
 // \brief  F´ 外殼：搬輸入 → core.tick() → 廣播模式、送 SepCmd、寫 NV 閂鎖、事件。
+//         開機第一拍：[FM-20] 異常重開 → core.restartRecovery()＝管線清空後重算（Issue #81）。
 //         這裡只有「搬資料」與「把 core 的輸出送出去」，沒有任何轉移判斷。
 // ======================================================================
 #include "Components/MCU/FlightMode/FlightMode.hpp"
@@ -27,6 +28,8 @@ static_assert(static_cast<U8>(Components::PadState::NO_LIFTOFF) == FmPad::NO_LIF
 RocketTypes::FlightModeId toFpp(FmMode m) {
   return RocketTypes::FlightModeId(static_cast<RocketTypes::FlightModeId::T>(static_cast<U8>(m)));
 }
+
+ResetReason toFpp(ResetCause r) { return ResetReason(static_cast<ResetReason::T>(static_cast<U8>(r))); }
 }  // namespace
 
 FlightMode::FlightMode(const char* compName)
@@ -36,7 +39,9 @@ FlightMode::FlightMode(const char* compName)
       m_sepSeq(0),
       m_chuteSeq(0),
       m_tlmDiv(0),
-      m_warnedIncomplete(false) {}
+      m_warnedIncomplete(false),
+      m_resetCause(ResetCause::POWER_ON),
+      m_hooks(nullptr) {}
 
 FlightMode::~FlightMode() {}
 
@@ -140,10 +145,33 @@ void FlightMode::emitOutputs(const FmOutputs& o) {
   }
 }
 
+// [FM-20] 重啟恢復（Edward 2026-12-04 授權，Issue #81；同日更正語意）。
+// ＝ 管線清空後重算：舵機回中 → 清過期佇列／視窗 → 積分歸零 → 用新值繼續。
+// **不動 FlightMode 狀態**（模式、計時、閂鎖、待送脈衝都原樣），也不丟地面指令（可能是 ABORT）。
+// 開機第一拍、core.tick 之前跑一次；正常 POWER_ON：什麼都不做。再發事件給地面站。
+void FlightMode::doRecovery(ResetCause cause, bool force) {
+  FmRecovery rep;
+  if (!m_core.restartRecovery(cause, m_hooks, rep, force)) return;
+  if (rep.msg == FmRestartMsg::CHECK_POWER) {
+    this->log_WARNING_HI_RestartCheckPower(toFpp(rep.cause));
+  } else {
+    this->log_WARNING_HI_RestartRecovery(toFpp(rep.cause));
+  }
+}
+
+void FlightMode::bootCheck() { doRecovery(m_resetCause, false); }
+
+void FlightMode::recover(ResetCause cause) {
+  this->lock();
+  doRecovery(cause, true);
+  this->unLock();
+}
+
 void FlightMode::schedIn_handler(FwIndexType, U32) {
   if (!m_warnedIncomplete) {
-    this->log_WARNING_HI_LogicIncomplete();  // FM-20 填完、中止來源接好後刪掉這行與事件
+    this->log_WARNING_HI_LogicIncomplete();  // 中止來源（PIL）接好後刪掉這行與事件
     m_warnedIncomplete = true;
+    this->bootCheck();
   }
   m_in.t_s = this->nowSeconds();
   FmOutputs o;

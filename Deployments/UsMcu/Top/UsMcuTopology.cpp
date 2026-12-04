@@ -26,6 +26,8 @@ void configureTopology() {
   rg1Hz.configure(rg1HzContext);
   FileHandling::prmDb.configure("UsMcuPrmDb.dat");
   flightMode.setDeploymentRole(Mcu::FmRole::US);
+  // [FM-20] 上次重開原因交給 FlightMode（異常重開 → 重啟恢復；UsMcu 沒有估態／控制／作動，沒有管線端動作）。要在 platform.setHal（ESP32）之後。
+  flightMode.setResetCause(platform.resetCause());
 }
 
 void setupTopology(const TopologyState& state) {

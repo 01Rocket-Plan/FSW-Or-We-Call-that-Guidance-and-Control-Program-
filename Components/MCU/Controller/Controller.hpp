@@ -21,6 +21,11 @@ class Controller final : public ControllerComponentBase {
   //! FlightModeId → core 的模式分類（PAD_IDLE／ARMED = PRE_LAUNCH，會清掉發射參考）。只讀模式。
   static CtlMode toCtlMode(const RocketTypes::FlightModeId& mode);
 
+
+  //! [FM-20 重啟恢復，Issue #81] 給部署拓樸的恢復動作呼叫（鎖住元件後轉給 core；詳見 core 標頭）。
+  void recoveryCenter();
+  void flushStale();
+
  private:
   void schedIn_handler(FwIndexType portNum, U32 context) override;
   void stateIn_handler(FwIndexType portNum, const RocketTypes::StateOut& s) override;

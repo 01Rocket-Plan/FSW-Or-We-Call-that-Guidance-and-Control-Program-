@@ -5,7 +5,7 @@
 - 部署：DsMcu（`role = DS`）、UsMcu（`role = US`）。**上下級沒有通訊**，各跑各的。
 - Base ID：`0x1400`
 - 速率：rg1kHz，排在 `estimator` 之後、`controller` 之前
-- 依賴：RocketTypes、Power/NvFlags、Wireless/UmbilicalLink（`PadToRocketPort`，架 → 箭）
+- 依賴：RocketTypes、Power/NvFlags、Wireless/UmbilicalLink（`PadToRocketPort`，架 → 箭）、MCU/Platform（`ResetCause`，FM-20）
 
 ## 填空狀態
 
@@ -32,12 +32,35 @@
 | FM-17 | ABORT 後續 | `tick` L318–326 | ✅ |
 | FM-18 | 上級（US 部署） | `_tick_us` L478–518 | ✅ **repo 差異**：沒有級間鏈路（見下；問題表 P-1） |
 | FM-19 | 組輸出 | `tick` L331–350 | ✅ `sepMask=0x07`（三顆 MG996R）；SEP_FAIL 時 `ChuteCmd.side=true` |
-| FM-20 | 重啟恢復（NvFlags phase） | SSS 沒有 | ⏸ 規則待 Edward 定 |
+| FM-20 | 重啟恢復 | SSS 沒有 | ✅ **Edward 2026-12-04 定規則並授權（Issue #81）**：舵機回中 → 清過期佇列 → 積分歸零 → 用新值重算（管線清空後重算，**不重設飛行狀態**；見下）；NvFlags phase 這次不寫 |
 
 分離開關、著地接觸在軟體裡只是輸入（`DiscreteSample`）。SIL／SSS 用模擬值餵；硬體照這份邏輯與下面的問題表做，
 **邏輯不等硬體**。驅動元件還沒有，所以 F´ 部署裡這兩個輸入目前恆 false。
 
-開機會發一次 `LogicIncomplete` 警告（FM-20 未填、中止指令來源 PIL 接）。兩件都完成後刪掉事件。
+開機會發一次 `LogicIncomplete` 警告（只剩中止指令來源 PIL 接；FM-20 已填）。PIL 接好後刪掉事件。
+
+### FM-20：重啟恢復（Edward 2026-12-04 授權，Issue #81）
+規則：「繼舵機回中後，清空佇列與所有排程把飽和的積分削掉，然後重新開始」。
+**語意（Edward 同日更正）**：「全拆重來」只是**把壞掉的佇列清空，再輸入新鮮的數值重算一次**，是資料／控制**管線**的清空後重算，
+**不是重設飛行狀態、不是把火箭解體**。第一個新樣本會瞬間跳值（預期、可接受）；陀螺中位數視窗重新暖機（前 4 筆直通），不會誤刪新值。
+
+- **誰觸發**：拓樸設定階段 `flightMode.setResetCause(platform.resetCause())`；FlightMode 開機第一拍、`tick` 之前跑一次。
+  只有異常重開（`isAbnormalReset`：WATCHDOG／BROWNOUT／PANIC，跟 Platform `AbnormalReset` 同一條）才走；正常 `POWER_ON`（以及 SOFTWARE、UNKNOWN）什麼都不做。
+  另有可呼叫入口 `FlightMode::recover(cause)`（不看重開原因；給 SSS「MCU 當機／醒來」之後用；要在 rg1kHz 鏈同一執行緒呼叫）。
+- **四步（順序固定，`FlightModeCore::restartRecovery()`＋拓樸綁的 `IRecoveryHooks`）**：
+  1. 舵機回中：Controller 丟掉過期 StateOut、下一拍鎖中位一次；ActuatorMgr 丟掉過期舵機命令與速率限制狀態（四路 → 中位）；FlightMode 恢復那一拍舵權固定 CENTER
+  2. 清掉過期佇列：Estimator 的陀螺中位數視窗（Issue #71）、最新 IMU／氣壓樣本；Controller 的過期 StateOut
+  3. 積分類累計歸零：Estimator 墊上對準累加（只在還沒對準時有意義）。Controller 是純 PD、沒有積分；FlightMode 沒有積分
+  4. 用新鮮值繼續算（Estimator 的下一個新樣本當第一筆）
+- **刻意保留（不是佇列，是飛行狀態）**：
+  - FlightMode：模式、離台／COAST／分離／點火計時、FIRE 閂、待送分離／開傘脈衝、已下令／中止／禁傘記憶（`FmState` 一個欄位都不動）；不丟地面指令（可能是 ABORT）
+  - ActuatorMgr 分離路：待送分離遮罩、SepCmd 序號、錯開計時；NvFlags 閂鎖與已釋放遮罩
+  - Estimator：姿態、垂直 KF（高度／速度）、水平速度積分、陀螺零偏、氣壓基準；Controller：發射參考與目前模式
+- **給地面站**（既有事件機制，沒有新遙測）：看門狗／例外 → `RestartRecovery(reason)`「MCU 斷訊，正在重啟」；
+  欠壓 → `RestartCheckPower(reason)`「請檢查接線或電力系統」。Platform 另外照舊發 `Boot`／`AbnormalReset`。
+- **真的重開機（RAM 清空）**：FlightMode 照目前行為從初始模式起跑（DS `PAD_IDLE`、US `US_WAIT`），這次沒有加任何處理；管線端本來就是空的，清空等於沒事做。
+- NvFlags 不讀不寫；`phase` 這次不寫（Edward：先不做）。
+- SIL 的 `LinuxPlatformHal` 固定 `POWER_ON` → SIL 不會自動走恢復；ESP32 HAL 接上後才會有真的重開原因。
 
 ### 一次飛行的流程（DS）
 1. 架 ARMED → 箭 ARMED；架點火（或倒數剩 ≤ 0.15 s）→ 閂 FIRE
@@ -147,17 +170,19 @@ SSS 的上級從級間鏈路收「下級已下令分離」、下令時刻、禁�
 - 舵權 `FmOutputs.authority`（SSS `_authority`）：core 已算，Controller 目前用模式自己判斷，還沒接
 
 ## 測試
-`./run_host_tests.sh` → `test/FlightModeCoreTest.cpp`，22 組（SSS `test_flight_mode.py` 的 CP-* 移植＋repo 差異；開關、著地用模擬值）：
+`./run_host_tests.sh` → `test/FlightModeCoreTest.cpp`，27 組（SSS `test_flight_mode.py` 的 CP-* 移植＋repo 差異＋FM-20；開關、著地用模擬值），再檢查 `LogicIncomplete` 不列 FM-20：
 
 CP-INTERLOCK、CP-HANGFIRE（計時／架回報）、CP-FINAL-COUNT（倒數最後一幀＋臍帶拔脫）、
 CP-PARAM-DEFAULTS、CP-NOMINAL（ARMED → 3 s 分離 → 1.1 s 開傘 → 落地）、CP-INHIBIT-SEP、CP-BACKUP-SEP、CP-NO-EARLY-SEP、
 CP-ABORT-D12、CP-ABORT-TIPOFF、CP-WATCHDOG、CP-CMD-WHITELIST、CP-PAD-ABORT、CP-ILLEGAL-TRANS、CP-CHUTE-DS、
-CP-IMU-STALE、CP-PAD-SAFE、CP-SEP-FAIL、CP-FALSE-SEP、CP-ABORT-FOLLOW、CP-LAND-MAX、CP-US。
+CP-IMU-STALE、CP-PAD-SAFE、CP-SEP-FAIL、CP-FALSE-SEP、CP-ABORT-FOLLOW、CP-LAND-MAX、CP-US、
+CP-RESTART-POWERON、CP-RESTART-REASONS、CP-RESTART-PRESERVE（FmState 原樣）、CP-RESTART-CENTER、CP-RESTART-NORMAL（反覆恢復後整段飛行與沒恢復逐拍一致）、CP-LOGIC-INCOMPLETE。
+管線端另有 `ST-EST-FM20-FLUSH`、`ST-CTL-FM20-CENTER`、`ST-ACT-FM20-FLUSH`（各元件 README 的測試）。
 
 ## 檔案
 | 檔案 | 內容 |
 |---|---|
 | `FlightModeCore.hpp/.cpp` | 狀態機（純 C++14） |
-| `FlightMode.fpp/.hpp/.cpp` | F´ 外殼：搬輸入、送輸出、事件、NV 閂鎖；沒有轉移判斷 |
+| `FlightMode.fpp/.hpp/.cpp` | F´ 外殼：搬輸入、送輸出、事件、NV 閂鎖、開機 FM-20 檢查（管線清空後重算）；沒有轉移判斷 |
 | `test/FlightModeCoreTest.cpp` | 主機測試 |
 | `run_host_tests.sh`／`run_fpp_check.sh` | 自測 |

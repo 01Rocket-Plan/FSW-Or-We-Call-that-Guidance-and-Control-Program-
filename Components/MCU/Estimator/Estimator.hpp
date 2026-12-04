@@ -16,6 +16,11 @@ class Estimator final : public EstimatorComponentBase {
   explicit Estimator(const char* compName);
   ~Estimator() override;
 
+
+  //! [FM-20 重啟恢復，Issue #81] 給部署拓樸的恢復動作呼叫（鎖住元件後轉給 core；詳見 core 標頭）。
+  void flushStale();
+  void clearAccumulators();
+
  private:
   void schedIn_handler(FwIndexType portNum, U32 context) override;
   void imuIn_handler(FwIndexType portNum, const RocketTypes::ImuSample& s) override;

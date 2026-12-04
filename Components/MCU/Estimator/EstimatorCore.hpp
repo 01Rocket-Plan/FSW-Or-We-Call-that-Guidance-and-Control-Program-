@@ -106,6 +106,13 @@ class EstimatorCore {
 
   const EstimatorDiag& diag() const { return m_diag; }
 
+  //! [FM-20 重啟恢復，Issue #81] 管線清空後重算。**不重設姿態、速度、高度濾波、陀螺零偏、氣壓基準**（那是飛行狀態）。
+  //! 清掉過期佇列：最新 IMU／氣壓樣本（下一個新樣本當「第一筆」，不算時間差、不誤判卡住）、
+  //! 陀螺中位數視窗（重新暖機：前 4 筆直通，第 5 筆起才取中位數）。
+  void flushStale();
+  //! 積分類累計歸零：墊上對準的累加（只在還沒對準時有用；已對準就沒在用）。
+  void clearAccumulators();
+
   // ---- 數學小工具（測試用，公開） ----
   static void quatToR(const float q[4], float R[3][3]);
   static void quatMul(const float a[4], const float b[4], float out[4]);
@@ -153,6 +160,7 @@ class EstimatorCore {
   // Issue #71：陀螺中位數濾波（每軸一個視窗）與其最新輸出
   MedianWindow<float, kGyroMedianWindow> m_gyroMed[3];
   float m_gyroFilt[3];  //!< 濾波後陀螺（每筆新 IMU 樣本更新一次；零偏扣除之前）
+  uint32_t m_gyroNfBase;  //!< flushStale 前已累計的 NaN／Inf 數（視窗 reset 後遙測計數不倒退）
 };
 
 }  // namespace Mcu

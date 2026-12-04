@@ -45,6 +45,16 @@ int main() {
   CHECK(c.abnormalReset(), "BROWNOUT 異常");
   hal.r = ResetCause::SOFTWARE;
   CHECK(!c.abnormalReset(), "SOFTWARE 正常");
+  hal.r = ResetCause::PANIC;
+  CHECK(c.abnormalReset(), "PANIC 異常");
+  hal.r = ResetCause::UNKNOWN;
+  CHECK(!c.abnormalReset(), "UNKNOWN 不算異常");
+
+  std::printf("ST-PLAT-ABNORMAL-SHARED（FM-20：FlightMode 用同一條 isAbnormalReset）\n");
+  for (int k = 0; k <= 5; ++k) {
+    hal.r = static_cast<ResetCause>(k);
+    CHECK(c.abnormalReset() == isAbnormalReset(hal.r), "abnormalReset ＝ isAbnormalReset");
+  }
 
   if (g_fail) {
     std::printf("PlatformCore: FAIL (%d)\n", g_fail);

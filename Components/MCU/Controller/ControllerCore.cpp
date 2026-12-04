@@ -57,6 +57,11 @@ void ControllerCore::step(double now_s, FinOut& out) {
   for (float& f : out.fin_rad) f = 0.0f;
   out.lockNeutral = true;
 
+  if (m_recoveryHold) {  // FM-20 重啟恢復：舵機回中一拍
+    m_recoveryHold = false;
+    out.reason = HoldReason::NO_STATE;
+    return;
+  }
   if (!m_haveMode) {
     out.reason = HoldReason::NO_MODE;
     return;

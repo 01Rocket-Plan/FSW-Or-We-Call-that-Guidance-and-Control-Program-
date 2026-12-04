@@ -19,6 +19,14 @@ class FlightMode final : public FlightModeComponentBase {
   //! 拓樸設定階段呼叫（DsMcu → DS、UsMcu → US）。prmDb 裡有 role 時以 prmDb 為準。
   void setDeploymentRole(FmRole role);
 
+  //! [FM-20] 拓樸設定階段呼叫：上次重開原因（← platform.resetCause()）。第一拍前決定要不要走重啟恢復。
+  void setResetCause(ResetCause cause) { m_resetCause = cause; }
+  //! [FM-20] 拓樸設定階段呼叫：管線端的恢復動作（Controller／ActuatorMgr／Estimator）。可不設（UsMcu）。
+  void setRecoveryHooks(IRecoveryHooks* hooks) { m_hooks = hooks; }
+  //! [FM-20] 可呼叫的恢復入口（不看重開原因直接做；給 SSS「MCU 當機／醒來」之類路徑之後用）。
+  //! 管線清空後重算，FlightMode 狀態不動。要在 rg1kHz 鏈同一個執行緒呼叫（或速率群組停著時）。
+  void recover(ResetCause cause);
+
  private:
   void applyRole(FmRole role);
   void schedIn_handler(FwIndexType portNum, U32 context) override;
@@ -33,6 +41,8 @@ class FlightMode final : public FlightModeComponentBase {
   void loadParams();
   F64 nowSeconds();
   void emitOutputs(const FmOutputs& o);
+  void bootCheck();
+  void doRecovery(ResetCause cause, bool force);
 
   FlightModeCore m_core;
   FmRole m_deployRole;
@@ -43,6 +53,8 @@ class FlightMode final : public FlightModeComponentBase {
   U32 m_chuteSeq;
   U32 m_tlmDiv;
   bool m_warnedIncomplete;
+  ResetCause m_resetCause;
+  IRecoveryHooks* m_hooks;
 };
 
 }  // namespace Mcu

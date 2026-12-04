@@ -27,6 +27,11 @@ enum class ResetCause : uint8_t {
   PANIC = 5,      //!< 例外／assert
 };
 
+//! 「不正常」的重開（看門狗／欠壓／例外）。Platform 發 AbnormalReset、FlightMode 走 FM-20 重啟恢復（管線清空後重算）都用這一條。
+inline bool isAbnormalReset(ResetCause r) {
+  return r == ResetCause::WATCHDOG || r == ResetCause::BROWNOUT || r == ResetCause::PANIC;
+}
+
 class IPlatformHal {
  public:
   virtual ~IPlatformHal() = default;
@@ -67,7 +72,7 @@ class PlatformCore {
   bool tick(double now_s);
 
   ResetCause resetReason() const { return m_hal->resetReason(); }
-  //! 上次重開是不是「不正常」（看門狗／欠壓／例外）→ FlightMode 應進安全態（FM-20）
+  //! 上次重開是不是「不正常」（看門狗／欠壓／例外）→ FlightMode 走重啟恢復（FM-20，Issue #81）
   bool abnormalReset() const;
 
   const PlatformStats& stats() const { return m_st; }

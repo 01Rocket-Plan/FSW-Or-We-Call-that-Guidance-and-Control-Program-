@@ -4,12 +4,14 @@
 // \brief  FlightMode 純 C++ 核心（不含 F´、不含 ESP-IDF，主機可測）。
 //
 // 來源：SSS sss/fsw/flight_mode.py（2026-11-09 版），1:1 移植；與 SSS 不同的地方都標「repo 差異」。
-// 填空狀態見 README.md「填空狀態」。還沒填：FM-20（重啟規則待定）。
+// 填空狀態見 README.md「填空狀態」。FM-20 重啟恢復（管線清空後重算，不重設飛行狀態）：Edward 2026-12-04 定規則並授權（Issue #81），見 restartRecovery()。
 // ======================================================================
 #ifndef COMPONENTS_MCU_FLIGHTMODE_FLIGHTMODECORE_HPP
 #define COMPONENTS_MCU_FLIGHTMODE_FLIGHTMODECORE_HPP
 
 #include <cstdint>
+
+#include "Components/MCU/Platform/PlatformCore.hpp"  // ResetCause、isAbnormalReset（純 C++）
 
 namespace Mcu {
 
@@ -174,6 +176,52 @@ enum class FmAuthority : uint8_t { CENTER = 0, CLOSED_LOOP = 1, LOCKED_CENTER = 
 //! [FM-19] 分離放哪幾顆：MG996R SEP_1–3（Servo kSepBits＝0x07）。
 constexpr uint8_t kFmSepMaskAll = 0x07;
 
+// ----------------------------------------------------------------------
+// [FM-20] 重啟恢復（Edward 2026-12-04 授權，Issue #81；12-04 更正語意）
+// 規則：「繼舵機回中後，清空佇列與所有排程把飽和的積分削掉，然後重新開始」。
+// 語意（Edward 更正）：只是「把壞掉的佇列清空、再輸入新鮮的數值重算一次」＝資料／控制管線的
+// 清空後重算（flush-and-recompute），**不是把飛行狀態重設**。所以：
+//   - FlightMode 的模式、飛行計時（離台／COAST／分離／點火）、FIRE 閂、待送分離／開傘脈衝、
+//     已下令／中止／禁傘記憶、NvFlags 閂鎖全部原樣保留（FmState 不動）。
+//   - 恢復只動管線：舵機回中 → 清掉過期佇列／視窗／舵機排程 → 積分類累計歸零 → 用新值繼續算
+//     （第一個新樣本會瞬間跳值是預期的；中位數視窗重新暖機，前 4 筆直通，不會誤刪）。
+// 只有異常重開（isAbnormalReset：WATCHDOG／BROWNOUT／PANIC）才自動走；正常 POWER_ON 不走。
+// 階段寫進 NvFlags（phase）這次不做（Edward：先不做）。
+// ----------------------------------------------------------------------
+enum class FmRecoveryStep : uint8_t {
+  NONE = 0,
+  CENTER_SERVOS = 1,      //!< 舵機回中：舵權 CENTER（恢復那一拍）
+  FLUSH_QUEUES = 2,       //!< 清掉過期佇列／視窗／舵機排程（不含分離、開傘）
+  CLEAR_INTEGRATORS = 3,  //!< 積分類累計歸零
+  RESUME = 4,             //!< 用新鮮值繼續算（Estimator 重算）
+};
+constexpr int kFmRecoverySteps = 4;
+
+//! 管線端的恢復動作（由部署拓樸實作：Controller／ActuatorMgr／Estimator）。core 只管順序。
+//! 不能碰：FlightMode 狀態、分離／開傘脈衝與計時、NvFlags 閂鎖。
+class IRecoveryHooks {
+ public:
+  virtual ~IRecoveryHooks() = default;
+  virtual void centerServos() = 0;      //!< 控制端舵機回中（Controller 鎖中位一拍、ActuatorMgr 丟掉過期舵機命令）
+  virtual void flushQueues() = 0;       //!< 清掉 Estimator 中位數視窗／過期 IMU、氣壓樣本，Controller 過期 StateOut
+  virtual void clearIntegrators() = 0;  //!< 積分類累計歸零（Estimator 對準累計）
+};
+
+//! 給地面站的訊息種類（外殼對應到事件）
+enum class FmRestartMsg : uint8_t {
+  NONE = 0,
+  MCU_RESTARTING = 1,  //!< 看門狗／例外：「MCU 斷訊，正在重啟」
+  CHECK_POWER = 2,     //!< 欠壓：「請檢查接線或電力系統」
+};
+
+struct FmRecovery {
+  bool ran = false;
+  ResetCause cause = ResetCause::POWER_ON;
+  FmRestartMsg msg = FmRestartMsg::NONE;
+  FmRecoveryStep steps[kFmRecoverySteps] = {};  //!< 實際執行順序（測試對順序）
+  int nSteps = 0;
+};
+
 struct FmOutputs {
   FmMode mode = FmMode::PAD_IDLE;   //!< 這拍要廣播的模式（DS 部署＝ds；US 部署＝us）
   FmAuthority authority = FmAuthority::CENTER;
@@ -199,6 +247,14 @@ class FlightModeCore {
   //! 每拍一次（1 kHz）。
   void tick(const FmInputs& in, const FmGroundCmd& cmd, FmOutputs& out);
 
+  //! [FM-20] 異常重開（isAbnormalReset）→ 依序：舵機回中 → 清佇列 → 積分歸零 → 繼續，回 true。
+  //! 正常開機（POWER_ON 等）什麼都不做，回 false。force＝true 時不看原因直接做
+  //! （給「MCU 當機／醒來」之類沒有重開原因的路徑呼叫）。**FlightMode 狀態（FmState）完全不動。**
+  //! hooks 可以是 nullptr（部署沒有管線元件，例如 UsMcu）。
+  bool restartRecovery(ResetCause cause, IRecoveryHooks* hooks, FmRecovery& rep, bool force = false);
+  //! 恢復後第一拍：true 時 tick 的舵權固定 CENTER（只改舵權；脈衝、模式、計時照原本邏輯）。
+  bool centerHold() const { return m_centerHold; }
+
  private:
   void tickUs(const FmInputs& in, const FmGroundCmd& cmd, FmOutputs& out);
   void setDs(FmMode m, FmOutputs& out);
@@ -213,10 +269,12 @@ class FlightModeCore {
   FmAuthority authority() const;
   bool accelHigh(const FmInputs& in) const { return in.accel_u_mps2 > m_p.a_high_mps2; }
   static void addEvent(FmOutputs& out, FmEvent e);
+  static void addStep(FmRecovery& rep, FmRecoveryStep st);
 
   FmParams m_p;
   FmRole m_role = FmRole::DS;
   FmState m_s;
+  bool m_centerHold = false;
 };
 
 }  // namespace Mcu

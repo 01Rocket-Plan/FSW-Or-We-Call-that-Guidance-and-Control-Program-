@@ -94,6 +94,19 @@ class ControllerCore {
     if (mode == CtlMode::PRE_LAUNCH) clearLaunchRef();
   }
 
+  //! [FM-20 重啟恢復，Issue #81] 舵機回中：丟掉過期的 StateOut，下一拍鎖中位一次（HoldReason::NO_STATE），
+  //! 之後用新的 StateOut 照常算。純 PD 沒有積分；**不動發射參考與目前模式**（那是飛行狀態）。
+  void recoveryCenter() {
+    m_haveState = false;
+    m_state = StateIn();
+    m_recoveryHold = true;
+  }
+  //! [FM-20] 清過期佇列：丟掉過期的 StateOut（不鎖中位；下一筆新的會蓋掉）。
+  void flushStale() {
+    m_haveState = false;
+    m_state = StateIn();
+  }
+
   //! 發射參考是否已捕捉；r = 世界座標的目標鼻向（單位向量；沒捕捉時 (0,0,1)）。
   bool launchRefCaptured() const { return m_refCaptured; }
   const float* launchRef() const { return m_ref; }
@@ -117,6 +130,7 @@ class ControllerCore {
   StateIn m_state;
   bool m_haveState = false;
   bool m_haveMode = false;
+  bool m_recoveryHold = false;  //!< FM-20：下一拍鎖中位一次
   bool m_activeMode = false;
   CtlMode m_mode = CtlMode::PRE_LAUNCH;
   bool m_refCaptured = false;

@@ -126,4 +126,16 @@ void Estimator::writeTlm(const StateOutC& o) {
   this->tlmWrite_imuStaleCount(d.imuStaleCount);
 }
 
+void Estimator::flushStale() {
+  this->lock();
+  m_core.flushStale();
+  this->unLock();
+}
+
+void Estimator::clearAccumulators() {
+  this->lock();
+  m_core.clearAccumulators();
+  this->unLock();
+}
+
 }  // namespace Mcu
