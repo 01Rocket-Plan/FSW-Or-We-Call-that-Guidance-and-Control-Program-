@@ -48,6 +48,10 @@ void ComQueue::loadParams() {
   // 分層排程：兩者皆 0 → 舊行為（嚴格優先＋登記制只留最新）
   // 被拒絕時 Core 會回呼 onTierConfigRejected → 事件 TierConfigRejected（保留原設定）
   (void)m_core.configureTiers(this->paramGet_tier1Slots(v), this->paramGet_tier2Slots(v));
+  // tier1 內份額（Issue #64 後續 F-4）：預設 1/3/1；被拒絕時 Core 回呼 onShareConfigRejected
+  // → 事件 ShareConfigRejected（保留原設定）。份額只在分層啟用時生效。
+  (void)m_core.configureTierShares(this->paramGet_tier1ShareP0(v), this->paramGet_tier1ShareP1(v),
+                                   this->paramGet_tier1ShareP2(v));
   // 統計幀週期：只在這裡讀一次，run_handler 用成員變數（避免每拍 paramGet）
   m_statsPeriod = static_cast<U32>(this->paramGet_statsPeriod_ticks(v));
 }
@@ -156,6 +160,8 @@ void ComQueue::writeTlm() {
   this->tlmWrite_Tier2Sent(m_core.tierSent(1));
   this->tlmWrite_LastDropApid(m_core.lastDropApid());
   this->tlmWrite_LastDropCount(m_core.lastDropCount());
+  // Issue #64 後續 F-4：事件因份額用完而被延後的總次數
+  this->tlmWrite_EventShareDelayed(m_core.eventShareDelayedTotal());
 }
 
 void ComQueue::onQueueFullDrop(ComPriority p, uint32_t dropCount) {
@@ -168,6 +174,10 @@ void ComQueue::onTierConfigRejected(uint8_t tier1Slots, uint8_t tier2Slots) {
 
 void ComQueue::onApidDrop(uint16_t apid, uint32_t dropped, uint32_t rejected) {
   this->log_WARNING_LO_ApidDrop(apid, dropped, rejected);
+}
+
+void ComQueue::onShareConfigRejected(uint8_t p0Share, uint8_t p1Share, uint8_t p2Share) {
+  this->log_WARNING_LO_ShareConfigRejected(p0Share, p1Share, p2Share);
 }
 
 }  // namespace Components

@@ -7,6 +7,10 @@
 //   分層啟用時：狀態資料（type==0x01）自動只留最新（不需 setLatestOnly）、同層依 apid 輪流、
 //   事件（type==0x02）保證送達（FIFO、不合併、層內先於狀態資料）。
 //   configureTiers(0,0)＝舊行為（嚴格優先＋登記制只留最新）。
+// tier1 內份額（Issue #64 後續 F-4）：configureTierShares(p0,p1,p2) 啟用後，
+//   tier1 內再按 P0:P1:P2 保留份額（預設 1:3:1）；事件仍優先、仍保證送達，但只在自己那一層的份額內優先。
+//   份額週期長 S＝s0+s1+s2，格子排列 [P0×s0][P1×s1][P2×s2]；owner 空則借給 tier1 內其他層（循環輪流）。
+//   (0,0,0)＝關閉（行為與舊版完全一致）；部分為 0 或總和 > 255 會被拒絕並保留舊設定。
 // 計數語意（逐 apid 統計，Issue #64）：
 //   enqueued ＝ 被接受進佇列的幀數，含被同 apid 覆蓋的（每次 enqueue 成功都 +1）。
 //   coalesced ＝ 其中被後一幀原位覆蓋的次數。
@@ -58,6 +62,13 @@ class IComQueueEvents {
   virtual void onTierConfigRejected(uint8_t tier1Slots, uint8_t tier2Slots) {
     (void)tier1Slots;
     (void)tier2Slots;
+  }
+  //! configureTierShares 被拒絕（部分為 0，或總和超過 255）：保留原設定。
+  //! 同一組被拒絕的值只回呼一次；預設空實作（不破壞既有 sink）。
+  virtual void onShareConfigRejected(uint8_t p0Share, uint8_t p1Share, uint8_t p2Share) {
+    (void)p0Share;
+    (void)p1Share;
+    (void)p2Share;
   }
 };
 
@@ -113,6 +124,20 @@ class ComQueueCore {
   bool tiersEnabled() const { return m_tiersEnabled; }
   uint8_t tier1Slots() const { return m_tier1Slots; }
   uint8_t tier2Slots() const { return m_tier2Slots; }
+
+  // tier1 內份額設定（Issue #64 後續 F-4）。
+  // (0,0,0) → 關閉（接受）；其餘任一為 0 或總和 > 255 → 拒絕（保留舊設定、去重通知）。
+  // 有效值：位置歸零、清旗標、不清佇列。份額只在分層啟用時生效。
+  bool configureTierShares(uint8_t p0Share, uint8_t p1Share, uint8_t p2Share);
+  bool sharesEnabled() const { return m_sharesEnabled; }
+  uint8_t tierShare(uint8_t pri) const;
+  //! 份額路徑下，各優先層送出的幀數（含借用）
+  uint32_t shareSent(uint8_t pri) const;
+  //! 各優先層「擁有的格子被借給別層」的次數
+  uint32_t shareLent(uint8_t pri) const;
+  //! 因份額用完而被延後的事件次數（每優先層；每個事件最多計一次）
+  uint32_t eventShareDelayed(uint8_t pri) const;
+  uint32_t eventShareDelayedTotal() const;
 
   // 入列。只留最新且該層已有同 apid 幀：原位覆蓋（保留排隊位置）、回 true、計入 coalesceCount，不算丟包。
   // 其餘：該層滿則拒收新幀、計數、回 false（各層一致）。
@@ -204,6 +229,13 @@ class ComQueueCore {
   //! 舊行為：嚴格優先
   bool dequeueStrict(ComFrame& out);
 
+  //! 份額路徑：tier1 內依份額週期挑一幀（owner 優先，owner 空則借給其他層）
+  bool pickTier1Shared(ComFrame& out);
+  //! 份額路徑：單一優先層內挑一幀（事件 FIFO → 狀態依 apid 輪流 → 其他 FIFO）
+  bool pickFromPri(uint8_t pri, ComFrame& out);
+  //! 通用：在 [firstPri, firstPri+nPri) 內挑一幀；cursorSlot 指定 apid 游標格
+  bool pickFromRange(uint8_t firstPri, uint8_t nPri, uint8_t cursorSlot, ComFrame& out);
+
   //! 逐 apid 統計：找格（必要時配置），回傳索引
   uint8_t statsSlot(uint16_t apid);
   void statsEnqueued(uint16_t apid);
@@ -252,10 +284,25 @@ class ComQueueCore {
   uint8_t m_tierRejA = 0;
   uint8_t m_tierRejB = 0;
   uint8_t m_slotPos = 0;  //! 下一個發送機會落在週期內第幾格
-  uint16_t m_apidCursor[2]{};  //! 每層「上次送到哪個 apid」
-  bool m_apidCursorValid[2]{};
+  //! 每層「上次送到哪個 apid」；索引 0、1 給 tier（舊路徑），2～4 給 P0～P2（份額路徑）
+  uint16_t m_apidCursor[5]{};
+  bool m_apidCursorValid[5]{};
   uint32_t m_tierSent[2]{};
   uint32_t m_tierLent[2]{};
+
+  // ---- tier1 內份額（Issue #64 後續 F-4）
+  bool m_sharesEnabled = false;
+  uint8_t m_share[3]{};       //! P0／P1／P2 保留份額
+  uint8_t m_sharePos = 0;     //! 份額週期內位置 [0, S)
+  uint8_t m_lendCursor = 0;   //! 借出掃描起點（0..2）
+  bool m_shareRejValid = false;  //! 上一次被拒絕的份額設定（去重用）
+  uint8_t m_shareRejA = 0;
+  uint8_t m_shareRejB = 0;
+  uint8_t m_shareRejC = 0;
+  uint32_t m_shareSent[3]{};
+  uint32_t m_shareLent[3]{};
+  uint32_t m_evtDelayed[3]{};
+  bool m_evtDelayedMark[3]{};
 
   // ---- 逐 apid 統計
   ApidStats m_apidStats[kMaxApidStats]{};

@@ -13,6 +13,9 @@
 // 入自己的 P3，靠 tier2 保底時槽送出。
 // 逐 apid 丟包事件：Core 的 onApidDrop → log_WARNING_LO_ApidDrop；
 // 遙測 LastDropApid／LastDropCount 由 writeTlm 寫出。
+// Issue #64 後續 F-4：tier1 內份額（參數 tier1ShareP0/P1/P2，預設 1/3/1）；
+// 被拒絕時 Core 回呼 onShareConfigRejected → 事件 ShareConfigRejected（保留原設定）；
+// 遙測 EventShareDelayed 由 writeTlm 寫出。
 // ======================================================================
 #ifndef COMPONENTS_WIRELESS_COMQUEUE_HPP
 #define COMPONENTS_WIRELESS_COMQUEUE_HPP
@@ -50,6 +53,7 @@ class ComQueue final : public ComQueueComponentBase, private IComQueueEvents {
   void onQueueFullDrop(ComPriority p, uint32_t dropCount) override;
   void onApidDrop(uint16_t apid, uint32_t dropped, uint32_t rejected) override;
   void onTierConfigRejected(uint8_t tier1Slots, uint8_t tier2Slots) override;
+  void onShareConfigRejected(uint8_t p0Share, uint8_t p1Share, uint8_t p2Share) override;
 
   void sendFrame();
   void writeTlm();

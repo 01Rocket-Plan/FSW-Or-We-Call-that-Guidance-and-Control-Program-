@@ -12,6 +12,11 @@ inline uint8_t tierFirstPri(uint8_t tier) {
   return (tier == 0) ? static_cast<uint8_t>(ComPriority::P0) : static_cast<uint8_t>(ComPriority::P3);
 }
 inline uint8_t tierPriCount(uint8_t tier) { return (tier == 0) ? 3u : 2u; }
+//! 保證送達類：事件，以及 CMD／ACK 等其他非狀態、非檔案的幀
+//! （Review #64：原本只認 EVT，其他 type 會被狀態資料餓死）
+inline bool isGuaranteedType(uint8_t type) {
+  return (type != ComQueueCore::kTypeTlm) && (type != ComQueueCore::kTypeFile);
+}
 }  // namespace
 
 void ComQueueCore::Ring::reset() {
@@ -100,6 +105,8 @@ bool ComQueueCore::setDepth(ComPriority p, uint8_t depth) {
   Ring& r = m_ring[idx];
   r.reset();
   r.depth = depth;
+  // 清環時一併清「事件被延後」旗標（Issue #64 後續 F-4 §2.4）
+  if (idx < 3) m_evtDelayedMark[idx] = false;
   return true;
 }
 
@@ -136,6 +143,75 @@ bool ComQueueCore::configureTiers(uint8_t tier1Slots, uint8_t tier2Slots) {
   m_tier2Slots = tier2Slots;
   m_slotPos = 0;
   return true;
+}
+
+bool ComQueueCore::configureTierShares(uint8_t p0Share, uint8_t p1Share, uint8_t p2Share) {
+  // (0,0,0) ＝ 關閉（接受）：行為與舊版完全一致
+  if (p0Share == 0 && p1Share == 0 && p2Share == 0) {
+    m_sharesEnabled = false;
+    m_share[0] = 0;
+    m_share[1] = 0;
+    m_share[2] = 0;
+    m_sharePos = 0;
+    m_lendCursor = 0;
+    m_shareRejValid = false;
+    m_evtDelayedMark[0] = false;
+    m_evtDelayedMark[1] = false;
+    m_evtDelayedMark[2] = false;
+    return true;
+  }
+  // 部分為 0（某層沒有保留份額）或總和 > 255 → 拒絕，保留舊設定
+  // 總和用 uint16_t 算（uint8_t 會溢位：100+100+100 會變 44）
+  const uint16_t total = static_cast<uint16_t>(p0Share) + static_cast<uint16_t>(p1Share) +
+                         static_cast<uint16_t>(p2Share);
+  if (p0Share == 0 || p1Share == 0 || p2Share == 0 || total > 255) {
+    // 同一組被拒絕的值只通知一次（F´ 參數逐個重載會重複呼叫）
+    if (!m_shareRejValid || m_shareRejA != p0Share || m_shareRejB != p1Share ||
+        m_shareRejC != p2Share) {
+      m_shareRejValid = true;
+      m_shareRejA = p0Share;
+      m_shareRejB = p1Share;
+      m_shareRejC = p2Share;
+      if (m_events != nullptr) m_events->onShareConfigRejected(p0Share, p1Share, p2Share);
+    }
+    return false;
+  }
+  // 有效值：接受、位置歸零、清被拒絕記錄、清旗標、不清佇列
+  m_shareRejValid = false;
+  m_sharesEnabled = true;
+  m_share[0] = p0Share;
+  m_share[1] = p1Share;
+  m_share[2] = p2Share;
+  m_sharePos = 0;
+  m_lendCursor = 0;
+  m_evtDelayedMark[0] = false;
+  m_evtDelayedMark[1] = false;
+  m_evtDelayedMark[2] = false;
+  return true;
+}
+
+uint8_t ComQueueCore::tierShare(uint8_t pri) const {
+  if (pri > 2) return 0;
+  return m_share[pri];
+}
+
+uint32_t ComQueueCore::shareSent(uint8_t pri) const {
+  if (pri > 2) return 0;
+  return m_shareSent[pri];
+}
+
+uint32_t ComQueueCore::shareLent(uint8_t pri) const {
+  if (pri > 2) return 0;
+  return m_shareLent[pri];
+}
+
+uint32_t ComQueueCore::eventShareDelayed(uint8_t pri) const {
+  if (pri > 2) return 0;
+  return m_evtDelayed[pri];
+}
+
+uint32_t ComQueueCore::eventShareDelayedTotal() const {
+  return m_evtDelayed[0] + m_evtDelayed[1] + m_evtDelayed[2];
 }
 
 bool ComQueueCore::setLatestOnly(ComPriority p, uint16_t apid) {
@@ -456,18 +532,14 @@ bool ComQueueCore::dequeueStrict(ComFrame& out) {
   return false;
 }
 
-bool ComQueueCore::pickFromTier(uint8_t tier, ComFrame& out) {
-  const uint8_t first = tierFirstPri(tier);
-  const uint8_t n = tierPriCount(tier);
-
-  // 1) 事件優先：層內所有 EVT 依 FIFO（層號小者先）
-  for (uint8_t k = 0; k < n; ++k) {
-    Ring& r = m_ring[first + k];
+bool ComQueueCore::pickFromRange(uint8_t firstPri, uint8_t nPri, uint8_t cursorSlot,
+                                 ComFrame& out) {
+  // 1) 事件優先：範圍內所有保證送達類依 FIFO（層號小者先）
+  for (uint8_t k = 0; k < nPri; ++k) {
+    Ring& r = m_ring[firstPri + k];
     for (uint8_t i = 0; i < r.count; ++i) {
       const ComFrame& slot = r.buf[(r.head + i) % kMaxDepth];
-      // 保證送達類：事件，以及 CMD／ACK 等其他非狀態、非檔案的幀（Review #64：原本只認 EVT，
-      // 其他 type 會被狀態資料餓死）
-      if (slot.type != kTypeTlm && slot.type != kTypeFile) {
+      if (isGuaranteedType(slot.type)) {
         (void)r.popAt(i, out);
         return true;
       }
@@ -476,15 +548,15 @@ bool ComQueueCore::pickFromTier(uint8_t tier, ComFrame& out) {
 
   // 2) 狀態資料：依 apid 輪流（游標之後找下一個有排隊的 apid）
   {
-    const uint16_t cursor = m_apidCursor[tier];
-    const bool cursorValid = m_apidCursorValid[tier];
-    // 收集層內所有 TLM 幀的 (層號, 環內索引, apid)，找游標之後最小 apid
+    const uint16_t cursor = m_apidCursor[cursorSlot];
+    const bool cursorValid = m_apidCursorValid[cursorSlot];
+    // 收集範圍內所有 TLM 幀的 (層號, 環內索引, apid)，找游標之後最小 apid
     bool found = false;
     uint16_t bestApid = 0;
     uint8_t bestPri = 0;
     uint8_t bestRel = 0;
-    for (uint8_t k = 0; k < n; ++k) {
-      Ring& r = m_ring[first + k];
+    for (uint8_t k = 0; k < nPri; ++k) {
+      Ring& r = m_ring[firstPri + k];
       for (uint8_t i = 0; i < r.count; ++i) {
         const ComFrame& slot = r.buf[(r.head + i) % kMaxDepth];
         if (slot.type != kTypeTlm) continue;
@@ -493,22 +565,22 @@ bool ComQueueCore::pickFromTier(uint8_t tier, ComFrame& out) {
         if (!found || slot.apid < bestApid) {
           found = true;
           bestApid = slot.apid;
-          bestPri = static_cast<uint8_t>(first + k);
+          bestPri = static_cast<uint8_t>(firstPri + k);
           bestRel = i;
         }
       }
     }
     if (!found && cursorValid) {
       // 繞回：找最小 apid（含游標本身）
-      for (uint8_t k = 0; k < n; ++k) {
-        Ring& r = m_ring[first + k];
+      for (uint8_t k = 0; k < nPri; ++k) {
+        Ring& r = m_ring[firstPri + k];
         for (uint8_t i = 0; i < r.count; ++i) {
           const ComFrame& slot = r.buf[(r.head + i) % kMaxDepth];
           if (slot.type != kTypeTlm) continue;
           if (!found || slot.apid < bestApid) {
             found = true;
             bestApid = slot.apid;
-            bestPri = static_cast<uint8_t>(first + k);
+            bestPri = static_cast<uint8_t>(firstPri + k);
             bestRel = i;
           }
         }
@@ -516,21 +588,120 @@ bool ComQueueCore::pickFromTier(uint8_t tier, ComFrame& out) {
     }
     if (found) {
       (void)m_ring[bestPri].popAt(bestRel, out);
-      m_apidCursor[tier] = out.apid;
-      m_apidCursorValid[tier] = true;
+      m_apidCursor[cursorSlot] = out.apid;
+      m_apidCursorValid[cursorSlot] = true;
       return true;
     }
   }
 
   // 3) 其他 type：FIFO（層號小者先）
-  for (uint8_t k = 0; k < n; ++k) {
-    if (m_ring[first + k].pop(out)) return true;
+  for (uint8_t k = 0; k < nPri; ++k) {
+    if (m_ring[firstPri + k].pop(out)) return true;
   }
   return false;
 }
 
+bool ComQueueCore::pickFromTier(uint8_t tier, ComFrame& out) {
+  // 舊路徑：cursorSlot 用 tier 索引（0、1），行為與改動前逐位元相同
+  return pickFromRange(tierFirstPri(tier), tierPriCount(tier), tier, out);
+}
+
+bool ComQueueCore::pickFromPri(uint8_t pri, ComFrame& out) {
+  // 份額路徑：單一優先層，cursorSlot 用 2 + pri（P0～P2 各自輪流）
+  return pickFromRange(pri, 1, static_cast<uint8_t>(2 + pri), out);
+}
+
+bool ComQueueCore::pickTier1Shared(ComFrame& out) {
+  // 份額週期長 S＝s0+s1+s2；owner＝m_sharePos 所在格子的優先層
+  const uint8_t s0 = m_share[0];
+  const uint8_t s1 = m_share[1];
+  const uint8_t s2 = m_share[2];
+  const uint16_t S = static_cast<uint16_t>(s0) + static_cast<uint16_t>(s1) + static_cast<uint16_t>(s2);
+  if (S == 0) return false;
+  if (m_sharePos >= S) m_sharePos = 0;
+
+  // owner 判定：格子排列 [P0×s0][P1×s1][P2×s2]
+  uint8_t owner = 0;
+  if (m_sharePos < s0) {
+    owner = 0;
+  } else if (m_sharePos < static_cast<uint16_t>(s0) + s1) {
+    owner = 1;
+  } else {
+    owner = 2;
+  }
+
+  // 1) owner 有幀 → 送 owner 的一幀
+  uint8_t q = owner;
+  bool got = pickFromPri(owner, out);
+  if (!got) {
+    // 2) owner 空 → 借給 tier1 內其他優先層（從 m_lendCursor 起循環掃描、跳過 owner）
+    for (uint8_t k = 0; k < 3; ++k) {
+      const uint8_t cand = static_cast<uint8_t>((m_lendCursor + k) % 3);
+      if (cand == owner) continue;
+      if (pickFromPri(cand, out)) {
+        q = cand;
+        got = true;
+        m_lendCursor = static_cast<uint8_t>((cand + 1) % 3);
+        ++m_shareLent[owner];
+        break;
+      }
+    }
+  }
+
+  if (!got) {
+    // 4) tier1 三層全空 → 回 false，m_sharePos／m_lendCursor 都不動
+    return false;
+  }
+
+  // 事件延後計數（§2.4）：在送出前檢查其他優先層
+  // 條件：p ≠ q、p 的環內有排隊的事件類幀、p 的份額在本週期已用完（m_sharePos >= end_p）、
+  //       且旗標未設 → 計數加一並設旗標。
+  {
+    const uint16_t endP0 = s0;
+    const uint16_t endP1 = static_cast<uint16_t>(s0) + s1;
+    const uint16_t endP2 = static_cast<uint16_t>(s0) + s1 + s2;
+    const uint16_t ends[3] = {endP0, endP1, endP2};
+    for (uint8_t p = 0; p < 3; ++p) {
+      if (p == q) continue;
+      if (m_evtDelayedMark[p]) continue;
+      if (m_sharePos < ends[p]) continue;  // p 的份額還沒用完
+      // p 的環內是否有排隊的事件類幀
+      const Ring& r = m_ring[p];
+      bool hasEvt = false;
+      for (uint8_t i = 0; i < r.count; ++i) {
+        const ComFrame& slot = r.buf[(r.head + i) % kMaxDepth];
+        if (isGuaranteedType(slot.type)) {
+          hasEvt = true;
+          break;
+        }
+      }
+      if (hasEvt) {
+        ++m_evtDelayed[p];
+        m_evtDelayedMark[p] = true;
+      }
+    }
+  }
+
+  // 送出的是事件類幀 → 清除該優先層的旗標（下一個排到隊首的事件才會再被計一次）
+  if (isGuaranteedType(out.type)) {
+    m_evtDelayedMark[q] = false;
+  }
+
+  // 3) 送出一幀（owner 或借用者）→ 份額位置前進（借出時也前進）
+  m_sharePos = static_cast<uint8_t>((m_sharePos + 1) % S);
+  ++m_shareSent[q];
+  return true;
+}
+
 bool ComQueueCore::dequeueFromTier(uint8_t tier, ComFrame& out) {
-  if (!pickFromTier(tier, out)) return false;
+  bool got = false;
+  if (tier == 0 && m_tiersEnabled && m_sharesEnabled) {
+    // 份額生效：tier1 走份額路徑
+    got = pickTier1Shared(out);
+  } else {
+    got = pickFromTier(tier, out);
+  }
+  if (!got) return false;
   ++m_tierSent[tier];
   statsSent(out.apid);
   updateHighWater();

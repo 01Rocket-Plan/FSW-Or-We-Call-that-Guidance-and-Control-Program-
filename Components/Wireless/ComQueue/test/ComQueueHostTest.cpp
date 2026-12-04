@@ -1,6 +1,7 @@
 // ComQueueHostTest：§12.3 + maxPktsPerRun + guarded mutex 模擬
 // Issue #64：分層排程（configureTiers）驗收測試附加在後，舊測試保持原樣。
 // Issue #64 §2.4：逐 apid 丟包事件（onApidDrop／lastDropApid／lastDropCount）測試附加在後。
+// Issue #64 後續 F-4：tier1 內份額（configureTierShares）驗收測試附加在最後（ComQueueShareMain）。
 #include "Components/Wireless/ComQueue/ComQueueCore.hpp"
 #include <atomic>
 #include <cassert>
@@ -42,6 +43,17 @@ struct DropRec : IComQueueEvents {
     apidLastApid = apid;
     apidLastDropped = dropped;
     apidLastRejected = rejected;
+  }
+  // 份額設定被拒絕（Issue #64 後續 F-4）
+  int shareRejEmits = 0;
+  uint8_t shareRejA = 0xFF;
+  uint8_t shareRejB = 0xFF;
+  uint8_t shareRejC = 0xFF;
+  void onShareConfigRejected(uint8_t a, uint8_t b, uint8_t c) override {
+    ++shareRejEmits;
+    shareRejA = a;
+    shareRejB = b;
+    shareRejC = c;
   }
 };
 
@@ -870,6 +882,946 @@ void test_review_tier_config_rejected_event() {
   assert(!q3.configureTiers(0, 5));
 }
 
+// ======================================================================
+// Issue #64 後續 F-4：tier1 內份額（configureTierShares）驗收測試
+// ======================================================================
+
+// 測試用 apid 區間（§4）：P0 事件 0x010、P1 狀態 0x111／0x112、P2 狀態 0x121、tier2 0x201
+constexpr uint16_t kShareP0Evt = 0x010;
+constexpr uint16_t kShareP1A = 0x111;
+constexpr uint16_t kShareP1B = 0x112;
+constexpr uint16_t kShareP2 = 0x121;
+constexpr uint16_t kShareT2 = 0x201;
+
+// 由 apid 判斷優先層（0..2＝tier1 的 P0..P2；3＝tier2）
+uint8_t sharePriOf(uint16_t apid) {
+  if (apid == kShareP0Evt) return 0;
+  if (apid == kShareP1A || apid == kShareP1B) return 1;
+  if (apid == kShareP2) return 2;
+  return 3;
+}
+
+// 共同前置：深度 16、configureTiers(4,1)、configureTierShares(1,3,1)
+void shareSetup(ComQueueCore& q) {
+  for (uint8_t i = 0; i < 5; ++i) q.setDepth(static_cast<ComPriority>(i), 16);
+  assert(q.configureTiers(4, 1));
+  assert(q.configureTierShares(1, 3, 1));
+  assert(q.sharesEnabled());
+  assert(q.tierShare(0) == 1 && q.tierShare(1) == 3 && q.tierShare(2) == 1);
+}
+
+// 1. 事件灌滿 P0，P1／P2 仍拿到份額（tier2 空 → tier2 時槽借給 tier1）
+void test_share_p0_flood_p1_p2_protected() {
+  ComQueueCore q;
+  shareSetup(q);
+  // P0 持續保持 8 筆事件（FIFO 序號遞增）
+  uint32_t evtSeq = 0;
+  for (int i = 0; i < 8; ++i) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  uint32_t p1aSeq = 0;
+  uint32_t p1bSeq = 0;
+  uint32_t p2Seq = 0;
+  uint32_t cnt[3] = {0, 0, 0};
+  uint32_t p1a = 0;
+  uint32_t p1b = 0;
+  ComFrame out{};
+  for (int i = 0; i < 100; ++i) {
+    assert(q.dequeue(out));
+    const uint8_t pri = sharePriOf(out.apid);
+    assert(pri <= 2);
+    ++cnt[pri];
+    if (out.apid == kShareP1A) ++p1a;
+    if (out.apid == kShareP1B) ++p1b;
+    // 每次 dequeue 前補幀：P0 事件補到 8 筆、P1 兩個 apid 各補一幀、P2 補一幀
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, ++p1aSeq)));
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, ++p1bSeq)));
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+  assert(cnt[0] == 20);
+  assert(cnt[1] == 60);
+  assert(cnt[2] == 20);
+  assert(p1a == 30);
+  assert(p1b == 30);
+  assert(q.shareSent(0) == 20);
+  assert(q.shareSent(1) == 60);
+  assert(q.shareSent(2) == 20);
+  assert(q.tierEmptySlotLent(1) == 20);
+}
+
+// 2. 同上但 tier2 也灌滿：100 次 → tier1＝80、tier2＝20；tier1 內 P0＝16、P1＝48、P2＝16
+void test_share_p0_flood_with_tier2_full() {
+  ComQueueCore q;
+  shareSetup(q);
+  uint32_t evtSeq = 0;
+  for (int i = 0; i < 8; ++i) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  uint32_t p1aSeq = 0;
+  uint32_t p1bSeq = 0;
+  uint32_t p2Seq = 0;
+  uint32_t t2Seq = 0;
+  uint32_t cnt[3] = {0, 0, 0};
+  uint32_t t2 = 0;
+  ComFrame out{};
+  for (int i = 0; i < 100; ++i) {
+    assert(q.dequeue(out));
+    const uint8_t pri = sharePriOf(out.apid);
+    if (pri <= 2) {
+      ++cnt[pri];
+    } else {
+      ++t2;
+    }
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, ++p1aSeq)));
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, ++p1bSeq)));
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+    // tier2 只在環內不足 8 筆時補一幀（FILE 不合併，避免環滿拒收）
+    if (q.count(ComPriority::P3) < 8) {
+      assert(q.enqueue(ComPriority::P3, mkTyped(0x03, kShareT2, ++t2Seq)));
+    }
+  }
+  assert(cnt[0] + cnt[1] + cnt[2] == 80);
+  assert(t2 == 20);
+  assert(cnt[0] == 16);
+  assert(cnt[1] == 48);
+  assert(cnt[2] == 16);
+}
+
+// 3. P0 閒置 → P1／P2 平分 P0 的份額：P1＝70、P2＝30、P0＝0；shareLent(0)＝20；tierEmptySlotLent(0)＝0
+void test_share_p0_idle_lent_to_p1_p2() {
+  ComQueueCore q;
+  shareSetup(q);
+  uint32_t p1aSeq = 0;
+  uint32_t p1bSeq = 0;
+  uint32_t p2Seq = 0;
+  uint32_t cnt[3] = {0, 0, 0};
+  ComFrame out{};
+  // 先預灌 P1 兩個 apid 與 P2 一個 apid 各一幀，讓第一次 dequeue 就有東西可取
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, ++p1aSeq)));
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, ++p1bSeq)));
+  assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  for (int i = 0; i < 100; ++i) {
+    assert(q.dequeue(out));
+    const uint8_t pri = sharePriOf(out.apid);
+    assert(pri == 1 || pri == 2);
+    ++cnt[pri];
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, ++p1aSeq)));
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, ++p1bSeq)));
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+  assert(cnt[0] == 0);
+  assert(cnt[1] == 70);
+  assert(cnt[2] == 30);
+  assert(q.shareLent(0) == 20);
+  assert(q.tierEmptySlotLent(0) == 0);
+}
+
+// 4. P1 閒置 → 借出：P0 事件灌滿、P2 灌滿、P1 空，100 次：P0＝50、P2＝50、P1＝0；shareLent(1)＝60
+void test_share_p1_idle_lent() {
+  ComQueueCore q;
+  shareSetup(q);
+  uint32_t evtSeq = 0;
+  for (int i = 0; i < 8; ++i) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  uint32_t p2Seq = 0;
+  uint32_t cnt[3] = {0, 0, 0};
+  ComFrame out{};
+  for (int i = 0; i < 100; ++i) {
+    assert(q.dequeue(out));
+    const uint8_t pri = sharePriOf(out.apid);
+    assert(pri == 0 || pri == 2);
+    ++cnt[pri];
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+  assert(cnt[0] == 50);
+  assert(cnt[1] == 0);
+  assert(cnt[2] == 50);
+  assert(q.shareLent(1) == 60);
+}
+
+// 5. P2 閒置 → 借出：P0 事件灌滿、P1 灌滿、P2 空，100 次：P0＝30、P1＝70
+void test_share_p2_idle_lent() {
+  ComQueueCore q;
+  shareSetup(q);
+  uint32_t evtSeq = 0;
+  for (int i = 0; i < 8; ++i) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  uint32_t p1aSeq = 0;
+  uint32_t p1bSeq = 0;
+  uint32_t cnt[3] = {0, 0, 0};
+  ComFrame out{};
+  for (int i = 0; i < 100; ++i) {
+    assert(q.dequeue(out));
+    const uint8_t pri = sharePriOf(out.apid);
+    assert(pri == 0 || pri == 1);
+    ++cnt[pri];
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, ++p1aSeq)));
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, ++p1bSeq)));
+  }
+  assert(cnt[0] == 30);
+  assert(cnt[1] == 70);
+  assert(cnt[2] == 0);
+}
+
+// 6. tier1 三層全空 → 借給 tier2 且兩個位置都不前進
+void test_share_tier1_empty_lends_to_tier2_no_advance() {
+  ComQueueCore q;
+  shareSetup(q);
+  ComFrame out{};
+  // 先送 2 幀：P0 事件、P1 狀態 → 份額位置到 2、tier 位置到 2
+  assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, 1)));
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, 2)));
+  assert(q.dequeue(out));
+  assert(sharePriOf(out.apid) == 0);
+  assert(q.dequeue(out));
+  assert(sharePriOf(out.apid) == 1);
+  // 之後 tier1 全空、tier2 有 3 幀：連送 3 次都是 tier2
+  for (int i = 0; i < 3; ++i) {
+    assert(q.enqueue(ComPriority::P3, mkTyped(0x03, kShareT2, static_cast<uint32_t>(10 + i))));
+  }
+  const uint32_t lentBefore = q.tierEmptySlotLent(0);
+  for (int i = 0; i < 3; ++i) {
+    assert(q.dequeue(out));
+    assert(sharePriOf(out.apid) == 3);
+  }
+  assert(q.tierEmptySlotLent(0) == lentBefore + 3);
+  // 同時放入 P0 事件、P1 兩個不同 apid 各一幀、P2 狀態：
+  // 份額位置仍在 2＝P1 的格子，P1 有兩幀（不同 apid，不合併）→ 序列必須是 P1,P1,P2，之後才回到 P0。
+  // （若借出時份額位置前進會變 P2,P0,P1；若重設為 0 會變 P0,P1,P1）
+  assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, 20)));
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, 21)));
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, 22)));
+  assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, 23)));
+  assert(q.dequeue(out));
+  assert(sharePriOf(out.apid) == 1);
+  assert(q.dequeue(out));
+  assert(sharePriOf(out.apid) == 1);
+  assert(q.dequeue(out));
+  assert(sharePriOf(out.apid) == 2);
+  // 再下一幀才回到 P0
+  assert(q.dequeue(out));
+  assert(sharePriOf(out.apid) == 0);
+}
+
+// 7. tier2 時槽借給 tier1 → 份額位置前進：序列 P0,P1,P1,P1,P2
+void test_share_tier2_lent_advances_share_pos() {
+  ComQueueCore q;
+  shareSetup(q);
+  uint32_t evtSeq = 0;
+  for (int i = 0; i < 8; ++i) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  uint32_t p1aSeq = 0;
+  uint32_t p1bSeq = 0;
+  uint32_t p2Seq = 0;
+  const uint8_t expect[5] = {0, 1, 1, 1, 2};
+  ComFrame out{};
+  for (int i = 0; i < 5; ++i) {
+    assert(q.dequeue(out));
+    assert(sharePriOf(out.apid) == expect[i]);
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, ++p1aSeq)));
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, ++p1bSeq)));
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+}
+
+// 8. 借出時份額位置前進（防卡格）：前 10 次序列 P0,P0,P2,P0,P2,P0,P2,P0,P2,P2
+void test_share_lend_advances_no_stuck_cell() {
+  ComQueueCore q;
+  shareSetup(q);
+  uint32_t evtSeq = 0;
+  for (int i = 0; i < 8; ++i) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  uint32_t p2Seq = 0;
+  const uint8_t expect[10] = {0, 0, 2, 0, 2, 0, 2, 0, 2, 2};
+  uint32_t p2Count = 0;
+  ComFrame out{};
+  for (int i = 0; i < 10; ++i) {
+    assert(q.dequeue(out));
+    const uint8_t pri = sharePriOf(out.apid);
+    assert(pri == expect[i]);
+    if (pri == 2) ++p2Count;
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+  assert(p2Count == 5);
+  // 整體 100 次中 P2＝50（見測試 4）
+  uint32_t cnt[3] = {0, 0, 0};
+  for (int i = 0; i < 90; ++i) {
+    assert(q.dequeue(out));
+    const uint8_t pri = sharePriOf(out.apid);
+    assert(pri == 0 || pri == 2);
+    ++cnt[pri];
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+  assert(cnt[2] == 45);  // 前 10 次已 5 次，後 90 次再 45 次 → 共 50
+}
+
+// 9. 事件被延後計數
+void test_share_event_delayed_count() {
+  ComQueueCore q;
+  shareSetup(q);
+  // P0 預先放 8 筆事件（FIFO 序號 1..8）
+  for (uint32_t s = 1; s <= 8; ++s) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, s)));
+  }
+  uint32_t p1aSeq = 0;
+  uint32_t p1bSeq = 0;
+  uint32_t p2Seq = 0;
+  ComFrame out{};
+  uint32_t p0Sent = 0;
+  for (int i = 0; i < 25; ++i) {
+    assert(q.dequeue(out));
+    if (sharePriOf(out.apid) == 0) {
+      ++p0Sent;
+      assert(out.len == p0Sent);  // FIFO 序號 1..5
+    }
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, ++p1aSeq)));
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, ++p1bSeq)));
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+  assert(p0Sent == 5);
+  assert(q.shareSent(0) == 5);
+  assert(q.eventShareDelayed(0) == 5);
+  assert(q.eventShareDelayedTotal() == 5);
+  assert(q.eventShareDelayed(1) == 0);
+  assert(q.eventShareDelayed(2) == 0);
+  assert(q.count(ComPriority::P0) == 3);  // 環內還剩 3 筆
+
+  // P1 事件：在 P1 份額用完後排隊，驗證旗標（第一次被延後加一、之後不再加）
+  ComQueueCore q2;
+  shareSetup(q2);
+  // 先讓份額位置走過 P1 的格子（P0 事件灌滿、P2 灌滿、P1 空）
+  uint32_t evtSeq = 0;
+  for (int i = 0; i < 8; ++i) {
+    assert(q2.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  uint32_t p2Seq2 = 0;
+  // 走 4 幀：pos0 P0、pos1 P1 空→借 P0、pos2 P1 空→借 P2、pos3 P1 空→借 P0；
+  // 走完 4 幀後 pos=4（P2 的格子），P1 份額本週期已用完。
+  for (int i = 0; i < 4; ++i) {
+    assert(q2.dequeue(out));
+    while (q2.count(ComPriority::P0) < 8) {
+      assert(q2.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q2.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq2)));
+  }
+  // 現在 P1 排入一筆事件類（type 0x04），P1 份額已用完
+  assert(q2.enqueue(ComPriority::P1, mkTyped(0x04, kShareP1A, 100)));
+  const uint32_t d1Before = q2.eventShareDelayed(1);
+  // 下一次 dequeue（pos4，owner P2）→ P1 事件被延後，計數加一並設旗標
+  assert(q2.dequeue(out));
+  assert(sharePriOf(out.apid) == 2);
+  assert(q2.eventShareDelayed(1) == d1Before + 1);
+  // 再下一次（pos0，owner P0）→ 旗標擋住，不再加
+  while (q2.count(ComPriority::P0) < 8) {
+    assert(q2.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  assert(q2.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq2)));
+  assert(q2.dequeue(out));
+  assert(sharePriOf(out.apid) == 0);
+  assert(q2.eventShareDelayed(1) == d1Before + 1);
+  // 再下一次（pos1，owner P1）→ 送出 P1 的 0x04 事件、清旗標，計數仍不變
+  while (q2.count(ComPriority::P0) < 8) {
+    assert(q2.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  assert(q2.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq2)));
+  assert(q2.dequeue(out));
+  assert(sharePriOf(out.apid) == 1);
+  assert(out.type == 0x04);
+  assert(out.len == 100);
+  assert(q2.eventShareDelayed(1) == d1Before + 1);
+  // 再走到 pos=4（份額已過）後排入第二筆 P1 事件 → 下一次 dequeue 後再加一
+  // 目前 pos=2（P1 第二格）；走 2 幀到 pos=4
+  for (int i = 0; i < 2; ++i) {
+    while (q2.count(ComPriority::P0) < 8) {
+      assert(q2.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q2.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq2)));
+    assert(q2.dequeue(out));
+  }
+  assert(q2.enqueue(ComPriority::P1, mkTyped(0x04, kShareP1A, 200)));
+  while (q2.count(ComPriority::P0) < 8) {
+    assert(q2.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  assert(q2.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq2)));
+  assert(q2.dequeue(out));
+  assert(q2.eventShareDelayed(1) == d1Before + 2);
+
+  // 分層或份額關閉時此計數保持 0
+  ComQueueCore q3;
+  for (uint8_t i = 0; i < 5; ++i) q3.setDepth(static_cast<ComPriority>(i), 16);
+  assert(q3.configureTiers(4, 1));
+  assert(q3.configureTierShares(0, 0, 0));
+  uint32_t s3 = 0;
+  for (; s3 < 8;) {
+    ++s3;
+    assert(q3.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, s3)));
+  }
+  for (int i = 0; i < 10; ++i) {
+    assert(q3.dequeue(out));
+    while (q3.count(ComPriority::P0) < 8) {
+      assert(q3.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++s3)));
+    }
+    assert(q3.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, static_cast<uint32_t>(i + 1))));
+  }
+  assert(q3.eventShareDelayedTotal() == 0);
+
+  // M14 補測：份額位置在 0（剛 configureTierShares(1,3,1) 後）時，
+  // P1 排入事件類幀（0x04），但 P1 份額尚未用完 → 不得計入「事件被延後」。
+  // 若把「份額已用完」條件拿掉（只要 ends[p]!=0 就判斷），這裡會誤計。
+  ComQueueCore q4;
+  shareSetup(q4);
+  // 份額位置在 0（owner P0）。P0 有狀態幀、P1 排入一筆事件類幀。
+  assert(q4.enqueue(ComPriority::P0, mkTyped(0x01, kShareP0Evt, 1)));
+  assert(q4.enqueue(ComPriority::P1, mkTyped(0x04, kShareP1A, 2)));
+  // 第一次 dequeue：owner P0 有幀 → 送 P0；此時 P1 份額尚未用完（pos 0 < endP1＝4）→ 不計
+  assert(q4.dequeue(out));
+  assert(sharePriOf(out.apid) == 0);
+  assert(q4.eventShareDelayed(1) == 0);
+  // 第二次 dequeue：pos1（owner P1）→ 送出 P1 的事件；仍不計
+  assert(q4.dequeue(out));
+  assert(sharePriOf(out.apid) == 1);
+  assert(out.type == 0x04);
+  assert(q4.eventShareDelayed(1) == 0);
+  assert(q4.eventShareDelayedTotal() == 0);
+}
+
+// 10. 環滿丟最新、計帳不變
+void test_share_ring_full_drop_newest() {
+  ComQueueCore q;
+  DropRec dr;
+  q.setEventSink(&dr);
+  for (uint8_t i = 0; i < 5; ++i) q.setDepth(static_cast<ComPriority>(i), 16);
+  q.setDepth(ComPriority::P0, 8);
+  assert(q.configureTiers(4, 1));
+  assert(q.configureTierShares(1, 3, 1));
+  // P0 預先放滿 8 筆事件（序號 1..8）
+  for (uint32_t s = 1; s <= 8; ++s) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, s)));
+  }
+  assert(q.dropCount(ComPriority::P0) == 0);
+  // 第 9 筆：環滿 → 拒收、丟最新
+  assert(!q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, 9)));
+  assert(q.dropCount(ComPriority::P0) == 1);
+  assert(q.lastDropApid() == kShareP0Evt);
+  assert(dr.apidEmits == 1);
+  assert(dr.apidLastApid == kShareP0Evt);
+  assert(dr.apidLastDropped == 1);
+  // 該 apid 的 droppedFull＝1
+  ComQueueCore::ApidStats st{};
+  bool found = false;
+  for (uint8_t i = 0; i < ComQueueCore::kMaxApidStats; ++i) {
+    if (!q.apidStats(i, st)) continue;
+    if (st.apid == kShareP0Evt) { found = true; break; }
+  }
+  assert(found);
+  assert(st.droppedFull == 1);
+  // 被丟的是第 9 筆：FIFO 前 8 筆依序送出（序號 1..8）
+  uint32_t p1aSeq = 0;
+  uint32_t p1bSeq = 0;
+  uint32_t p2Seq = 0;
+  ComFrame out{};
+  uint32_t p0Sent = 0;
+  for (int i = 0; i < 40 && p0Sent < 8; ++i) {
+    assert(q.dequeue(out));
+    if (sharePriOf(out.apid) == 0) {
+      ++p0Sent;
+      assert(out.len == p0Sent);
+    }
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, ++p1aSeq)));
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, ++p1bSeq)));
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+  assert(p0Sent == 8);
+  assert(q.dropCount(ComPriority::P0) == 1);
+}
+
+// 11. 舊行為不變（份額 (0,0,0)）
+void test_share_disabled_legacy_behavior() {
+  ComQueueCore q;
+  for (uint8_t i = 0; i < 5; ++i) q.setDepth(static_cast<ComPriority>(i), 16);
+  assert(q.configureTiers(4, 1));
+  assert(q.configureTierShares(0, 0, 0));
+  assert(!q.sharesEnabled());
+  // P2 事件＋P1 狀態同時存在：tier1 先送 P2 事件（舊行為：跨優先層事件先送）
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, 1)));
+  assert(q.enqueue(ComPriority::P2, mkTyped(0x02, kShareP2, 2)));
+  ComFrame out{};
+  assert(q.dequeue(out));
+  assert(out.apid == kShareP2);
+  assert(out.type == 0x02);
+  // 測試 1 的灌法在 (0,0,0) 下 P1／P2 的狀態資料會被 P0 事件餓死（P1＝P2＝0）
+  ComQueueCore q2;
+  for (uint8_t i = 0; i < 5; ++i) q2.setDepth(static_cast<ComPriority>(i), 16);
+  assert(q2.configureTiers(4, 1));
+  assert(q2.configureTierShares(0, 0, 0));
+  uint32_t evtSeq = 0;
+  for (int i = 0; i < 8; ++i) {
+    assert(q2.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  uint32_t p1aSeq = 0;
+  uint32_t p1bSeq = 0;
+  uint32_t p2Seq = 0;
+  uint32_t cnt[3] = {0, 0, 0};
+  for (int i = 0; i < 100; ++i) {
+    assert(q2.dequeue(out));
+    const uint8_t pri = sharePriOf(out.apid);
+    if (pri <= 2) ++cnt[pri];
+    while (q2.count(ComPriority::P0) < 8) {
+      assert(q2.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q2.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, ++p1aSeq)));
+    assert(q2.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, ++p1bSeq)));
+    assert(q2.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+  assert(cnt[1] == 0);
+  assert(cnt[2] == 0);
+}
+
+// 12. 份額設了但分層關閉：行為是嚴格優先；之後 configureTiers(4,1) 才生效，份額位置從 0 開始
+void test_share_set_but_tiers_disabled() {
+  ComQueueCore q;
+  for (uint8_t i = 0; i < 5; ++i) q.setDepth(static_cast<ComPriority>(i), 16);
+  assert(q.configureTiers(0, 0));
+  assert(q.configureTierShares(1, 3, 1));
+  assert(q.sharesEnabled());
+  assert(!q.tiersEnabled());
+  // 嚴格優先：P0 先於 P1 先於 P2
+  assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, 1)));
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, 2)));
+  assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, 3)));
+  ComFrame out{};
+  assert(q.dequeue(out));
+  assert(sharePriOf(out.apid) == 0);
+  assert(q.dequeue(out));
+  assert(sharePriOf(out.apid) == 1);
+  assert(q.dequeue(out));
+  assert(sharePriOf(out.apid) == 2);
+  // 之後 configureTiers(4,1) 才生效，份額位置從 0 開始（序列 P0,P1,P1,P1,P2）
+  assert(q.configureTiers(4, 1));
+  uint32_t evtSeq = 0;
+  for (int i = 0; i < 8; ++i) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  uint32_t p1aSeq = 0;
+  uint32_t p1bSeq = 0;
+  uint32_t p2Seq = 0;
+  const uint8_t expect[5] = {0, 1, 1, 1, 2};
+  for (int i = 0; i < 5; ++i) {
+    assert(q.dequeue(out));
+    assert(sharePriOf(out.apid) == expect[i]);
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, ++p1aSeq)));
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, ++p1bSeq)));
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+}
+
+// 13. 無效設定被拒絕
+void test_share_invalid_config_rejected() {
+  ComQueueCore q;
+  DropRec dr;
+  q.setEventSink(&dr);
+  shareSetup(q);
+  // 各種無效值皆回 false
+  assert(!q.configureTierShares(1, 0, 0));
+  assert(!q.configureTierShares(0, 3, 1));
+  assert(!q.configureTierShares(1, 3, 0));
+  assert(!q.configureTierShares(100, 100, 100));  // 總和 300（uint8_t 溢位會變 44）
+  assert(!q.configureTierShares(255, 1, 1));
+  assert(dr.shareRejA == 255 && dr.shareRejB == 1 && dr.shareRejC == 1);
+  assert(!q.configureTierShares(1, 0, 1));
+  assert(dr.shareRejA == 1 && dr.shareRejB == 0 && dr.shareRejC == 1);
+  // 只有 p1 為 0（p0、p2 非 0）也必須拒絕：否則「p1Share == 0」條件被拿掉時會漏抓
+  assert(!q.configureTierShares(1, 0, 1));
+  assert(!q.configureTierShares(2, 0, 5));
+  // 上述 (1,0,1) 與 (2,0,5) 被拒絕時通知參數正確（最後一組 2,0,5）
+  assert(dr.shareRejA == 2 && dr.shareRejB == 0 && dr.shareRejC == 5);
+  // 舊設定保留：重跑測試 1 的 20／60／20 仍成立
+  uint32_t evtSeq = 0;
+  for (int i = 0; i < 8; ++i) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  uint32_t p1aSeq = 0;
+  uint32_t p1bSeq = 0;
+  uint32_t p2Seq = 0;
+  uint32_t cnt[3] = {0, 0, 0};
+  ComFrame out{};
+  for (int i = 0; i < 100; ++i) {
+    assert(q.dequeue(out));
+    const uint8_t pri = sharePriOf(out.apid);
+    assert(pri <= 2);
+    ++cnt[pri];
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, ++p1aSeq)));
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, ++p1bSeq)));
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+  assert(cnt[0] == 20);
+  assert(cnt[1] == 60);
+  assert(cnt[2] == 20);
+  // onShareConfigRejected：7 組不同的無效值各通知一次（(1,0,1) 重複呼叫不重複通知）
+  assert(dr.shareRejEmits == 7);
+  assert(dr.shareRejA == 2 && dr.shareRejB == 0 && dr.shareRejC == 5);
+  // 邊界：(85,85,85)＝255 接受、(86,85,85)＝256 拒絕
+  assert(q.configureTierShares(85, 85, 85));
+  assert(q.tierShare(0) == 85 && q.tierShare(1) == 85 && q.tierShare(2) == 85);
+  assert(!q.configureTierShares(86, 85, 85));
+  assert(q.tierShare(0) == 85 && q.tierShare(1) == 85 && q.tierShare(2) == 85);
+}
+
+// 14. 拒絕事件去重
+void test_share_reject_event_dedup() {
+  ComQueueCore q;
+  DropRec dr;
+  q.setEventSink(&dr);
+  assert(q.configureTiers(4, 1));
+  assert(q.configureTierShares(1, 3, 1));
+  assert(dr.shareRejEmits == 0);
+  // 同一組無效值連呼 3 次只通知 1 次
+  assert(!q.configureTierShares(1, 0, 0));
+  assert(!q.configureTierShares(1, 0, 0));
+  assert(!q.configureTierShares(1, 0, 0));
+  assert(dr.shareRejEmits == 1);
+  assert(dr.shareRejA == 1 && dr.shareRejB == 0 && dr.shareRejC == 0);
+  // 換一組無效值再通知 1 次
+  assert(!q.configureTierShares(0, 3, 1));
+  assert(dr.shareRejEmits == 2);
+  assert(dr.shareRejA == 0 && dr.shareRejB == 3 && dr.shareRejC == 1);
+  // 中間插入一次有效設定後，再用第一組無效值會重新通知
+  assert(q.configureTierShares(1, 3, 1));
+  assert(!q.configureTierShares(1, 0, 0));
+  assert(dr.shareRejEmits == 3);
+  // (0,0,0) 成功也清除記憶
+  assert(q.configureTierShares(0, 0, 0));
+  assert(!q.configureTierShares(1, 0, 0));
+  assert(dr.shareRejEmits == 4);
+  // 沒有設 sink 時不當機
+  ComQueueCore q2;
+  assert(!q2.configureTierShares(1, 0, 0));
+
+  // M11 補測：有效設定必須清除「上次被拒絕」記錄 → 同一組壞值要重新通知。
+  // 拒絕 (0,3,1) → 有效 (1,3,1) → 再拒絕 (0,3,1)（同一組）必須再通知一次。
+  ComQueueCore q3;
+  DropRec dr3;
+  q3.setEventSink(&dr3);
+  assert(q3.configureTiers(4, 1));
+  assert(q3.configureTierShares(1, 3, 1));
+  assert(dr3.shareRejEmits == 0);
+  assert(!q3.configureTierShares(0, 3, 1));
+  assert(dr3.shareRejEmits == 1);
+  assert(dr3.shareRejA == 0 && dr3.shareRejB == 3 && dr3.shareRejC == 1);
+  // 有效設定（清除被拒絕記錄）
+  assert(q3.configureTierShares(1, 3, 1));
+  // 再拒絕同一組 (0,3,1)：必須再通知一次（若有效分支沒清 m_shareRejValid，這裡不會通知）
+  assert(!q3.configureTierShares(0, 3, 1));
+  assert(dr3.shareRejEmits == 2);
+  assert(dr3.shareRejA == 0 && dr3.shareRejB == 3 && dr3.shareRejC == 1);
+  // (0,0,0) 段也重用「上一次被拒絕的那一組」：先拒絕 (0,3,1)、再 (0,0,0) 成功、再拒絕 (0,3,1) 要再通知
+  assert(q3.configureTierShares(0, 0, 0));
+  assert(!q3.configureTierShares(0, 3, 1));
+  assert(dr3.shareRejEmits == 3);
+  assert(dr3.shareRejA == 0 && dr3.shareRejB == 3 && dr3.shareRejC == 1);
+}
+
+// 15. configureTierShares 與 configureTiers 互不干擾
+void test_share_and_tiers_independent() {
+  ComQueueCore q;
+  DropRec dr;
+  q.setEventSink(&dr);
+  assert(q.configureTiers(4, 1));
+  assert(q.configureTierShares(1, 3, 1));
+  // 份額被拒絕時 tier1Slots／tier2Slots 不變、tiersEnabled 不變
+  assert(!q.configureTierShares(1, 0, 0));
+  assert(q.tier1Slots() == 4);
+  assert(q.tier2Slots() == 1);
+  assert(q.tiersEnabled());
+  assert(q.tierShare(0) == 1 && q.tierShare(1) == 3 && q.tierShare(2) == 1);
+  // configureTiers 被拒絕時份額設定不變
+  assert(!q.configureTiers(0, 5));
+  assert(q.tierShare(0) == 1 && q.tierShare(1) == 3 && q.tierShare(2) == 1);
+  assert(q.sharesEnabled());
+  // 各自的去重記錄互相獨立
+  const int tierRejBefore = dr.tierRejEmits;
+  const int shareRejBefore = dr.shareRejEmits;
+  assert(!q.configureTiers(0, 5));  // 同一組 tier 壞值：不再通知
+  assert(dr.tierRejEmits == tierRejBefore);
+  assert(!q.configureTierShares(1, 0, 0));  // 同一組 share 壞值：不再通知
+  assert(dr.shareRejEmits == shareRejBefore);
+  assert(!q.configureTierShares(0, 3, 1));  // 不同組 share 壞值：通知
+  assert(dr.shareRejEmits == shareRejBefore + 1);
+  assert(dr.tierRejEmits == tierRejBefore);  // tier 去重不受影響
+}
+
+// 16. 重設歸零：跑 3 幀讓份額位置到 3，再次呼叫同一組有效 configureTierShares(1,3,1)：下一個序列從 P0 開始
+void test_share_reconfigure_resets_pos() {
+  ComQueueCore q;
+  shareSetup(q);
+  uint32_t evtSeq = 0;
+  for (int i = 0; i < 8; ++i) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  uint32_t p1aSeq = 0;
+  uint32_t p1bSeq = 0;
+  uint32_t p2Seq = 0;
+  ComFrame out{};
+  for (int i = 0; i < 3; ++i) {
+    assert(q.dequeue(out));
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, ++p1aSeq)));
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, ++p1bSeq)));
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+  // 再次呼叫同一組有效值 → 位置歸零
+  assert(q.configureTierShares(1, 3, 1));
+  // 下一個序列從 P0 開始
+  const uint8_t expect[5] = {0, 1, 1, 1, 2};
+  for (int i = 0; i < 5; ++i) {
+    assert(q.dequeue(out));
+    assert(sharePriOf(out.apid) == expect[i]);
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, ++p1aSeq)));
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, ++p1bSeq)));
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+}
+
+// 17. tier 4:1 與既有時槽測試不退化：以份額為參數的 helper，分別以 (0,0,0) 與 (1,3,1) 跑
+void helper_tier_ratio_4_1(uint8_t s0, uint8_t s1, uint8_t s2) {
+  ComQueueCore q;
+  for (uint8_t i = 0; i < 5; ++i) q.setDepth(static_cast<ComPriority>(i), 16);
+  assert(q.configureTiers(4, 1));
+  assert(q.configureTierShares(s0, s1, s2));
+  uint32_t seq = 0;
+  auto refill = [&]() {
+    for (uint8_t p = 0; p < 3; ++p) {
+      (void)q.enqueue(static_cast<ComPriority>(p), mkTyped(0x03, static_cast<uint16_t>(0x100 + p), ++seq));
+    }
+    for (uint8_t p = 3; p < 5; ++p) {
+      (void)q.enqueue(static_cast<ComPriority>(p), mkTyped(0x03, static_cast<uint16_t>(0x200 + p), ++seq));
+    }
+  };
+  for (int round = 0; round < 4; ++round) refill();
+  uint32_t t1 = 0;
+  uint32_t t2 = 0;
+  ComFrame out{};
+  for (int i = 0; i < 100; ++i) {
+    assert(q.dequeue(out));
+    const uint8_t pri = static_cast<uint8_t>(out.apid >= 0x200 ? 3 : 0);
+    if (pri == 0) ++t1; else ++t2;
+    refill();
+  }
+  assert(t1 == 80);
+  assert(t2 == 20);
+  assert(q.tierSent(0) == 80);
+  assert(q.tierSent(1) == 20);
+}
+
+void helper_lent_slot_does_not_burn_tier1(uint8_t s0, uint8_t s1, uint8_t s2) {
+  ComQueueCore q;
+  assert(q.configureTiers(4, 1));
+  assert(q.configureTierShares(s0, s1, s2));
+  for (int i = 0; i < 4; ++i) {
+    assert(q.enqueue(ComPriority::P4, mkTyped(0x03, static_cast<uint16_t>(0x400 + i), 20)));
+    ComFrame o{};
+    assert(q.dequeue(o));  // tier1 空 → 借給 tier2
+  }
+  assert(q.tierEmptySlotLent(0) == 4u);
+  assert(q.enqueue(ComPriority::P4, mkTyped(0x03, 0x410, 20)));
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x01, 0x011, 20)));
+  ComFrame o{};
+  assert(q.dequeue(o));
+  assert(o.apid == 0x011);
+}
+
+void helper_tier2_lent_slot_advances(uint8_t s0, uint8_t s1, uint8_t s2) {
+  ComQueueCore q;
+  assert(q.configureTiers(4, 1));
+  assert(q.configureTierShares(s0, s1, s2));
+  ComFrame o{};
+  for (int i = 0; i < 4; ++i) {
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, static_cast<uint16_t>(0x100 + i), 20)));
+    assert(q.dequeue(o));  // 4 個 tier1 時槽，位置 → tier2 時槽
+  }
+  assert(q.tierEmptySlotLent(1) == 0u);
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x01, 0x120, 20)));
+  assert(q.dequeue(o));  // tier2 的時槽，tier2 空 → 借給 tier1
+  assert(o.apid == 0x120);
+  assert(q.tierEmptySlotLent(1) == 1u);
+  assert(q.enqueue(ComPriority::P4, mkTyped(0x03, 0x400, 20)));
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x01, 0x121, 20)));
+  assert(q.dequeue(o));
+  assert(o.apid == 0x121);
+}
+
+void test_share_existing_slot_tests_no_regression() {
+  // 份額關閉（舊行為）
+  helper_tier_ratio_4_1(0, 0, 0);
+  helper_lent_slot_does_not_burn_tier1(0, 0, 0);
+  helper_tier2_lent_slot_advances(0, 0, 0);
+  // 份額開啟
+  helper_tier_ratio_4_1(1, 3, 1);
+  helper_lent_slot_does_not_burn_tier1(1, 3, 1);
+  helper_tier2_lent_slot_advances(1, 3, 1);
+}
+
+// 18. test_concurrent_enqueue_with_mutex 在份額開啟時再跑一份
+void test_share_concurrent_enqueue_with_mutex() {
+  ComQueueCore q;
+  for (uint8_t i = 0; i < 5; ++i) q.setDepth(static_cast<ComPriority>(i), 16);
+  assert(q.configureTiers(4, 1));
+  assert(q.configureTierShares(1, 3, 1));
+  assert(q.setMaxPktsPerRun(4));
+  std::mutex guard;
+  std::atomic<bool> start{false};
+  std::atomic<int> enqueued{0};
+
+  auto producer = [&](uint32_t base) {
+    while (!start.load()) { /* spin */ }
+    for (int i = 0; i < 40; ++i) {
+      ComFrame f = mkTyped(0x01, static_cast<uint16_t>(base + static_cast<uint32_t>(i)), static_cast<uint32_t>(i + 1));
+      std::lock_guard<std::mutex> lock(guard);
+      if (q.enqueue(ComPriority::P1, f)) ++enqueued;
+    }
+  };
+
+  std::thread t0(producer, 0x111);
+  std::thread t1(producer, 0x112);
+  start.store(true);
+  t0.join();
+  t1.join();
+
+  uint32_t got = 0;
+  ComFrame buf[8]{};
+  for (int round = 0; round < 50; ++round) {
+    std::lock_guard<std::mutex> lock(guard);
+    uint8_t n = q.runEmit(false, buf, 8);
+    assert(n <= q.maxPktsPerRun());
+    got += n;
+    if (n == 0 && q.queuedTotal() == 0) break;
+  }
+  // 分層啟用時狀態資料只留最新，enqueued 含被覆蓋的；送出數 ≤ enqueued
+  assert(got <= static_cast<uint32_t>(enqueued.load()));
+  assert(q.queuedTotal() == 0);
+}
+
+// M17 補測：P1 有 apid A、B，P2 有 apid C，三者交錯（各優先層 apid 游標獨立）
+void test_share_per_pri_apid_cursor_independent() {
+  ComQueueCore q;
+  shareSetup(q);
+  uint32_t evtSeq = 0;
+  for (int i = 0; i < 8; ++i) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  uint32_t p1aSeq = 0;
+  uint32_t p1bSeq = 0;
+  uint32_t p2Seq = 0;
+  uint32_t p1a = 0;
+  uint32_t p1b = 0;
+  uint32_t p2 = 0;
+  ComFrame out{};
+  for (int i = 0; i < 100; ++i) {
+    assert(q.dequeue(out));
+    if (out.apid == kShareP1A) ++p1a;
+    if (out.apid == kShareP1B) ++p1b;
+    if (out.apid == kShareP2) ++p2;
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1A, ++p1aSeq)));
+    assert(q.enqueue(ComPriority::P1, mkTyped(0x01, kShareP1B, ++p1bSeq)));
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+  // P1 兩個 apid 各 30（依 apid 輪流）；P2 一個 apid 20
+  assert(p1a == 30);
+  assert(p1b == 30);
+  assert(p2 == 20);
+}
+
+// M20 補測：setDepth 清環時清事件旗標 → 隊首事件已被計過、清空、再灌事件，計數應再加一
+void test_share_setdepth_clears_evt_mark() {
+  ComQueueCore q;
+  shareSetup(q);
+  // 先讓份額位置走過 P1 的格子（P0 事件灌滿、P2 灌滿、P1 空）
+  uint32_t evtSeq = 0;
+  for (int i = 0; i < 8; ++i) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  uint32_t p2Seq = 0;
+  ComFrame out{};
+  // 走 4 幀到 pos=4（P2 的格子），P1 份額本週期已用完
+  for (int i = 0; i < 4; ++i) {
+    assert(q.dequeue(out));
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  }
+  // P1 排入事件，下一次 dequeue（pos4，owner P2）→ 被延後一次（旗標設起，事件尚未送出）
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x04, kShareP1A, 100)));
+  while (q.count(ComPriority::P0) < 8) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  assert(q.dequeue(out));
+  assert(sharePriOf(out.apid) == 2);
+  const uint32_t d1 = q.eventShareDelayed(1);
+  assert(d1 == 1);
+  // setDepth 清 P1 環（清旗標，事件被丟棄）
+  assert(q.setDepth(ComPriority::P1, 16));
+  assert(q.count(ComPriority::P1) == 0);
+  // 此時 pos=0；P1 空著走 4 幀回到 pos=4（P1 份額已過），再灌 P1 事件
+  //（若先灌，pos1 時 P1 會在自己的份額內直接送出，不會被延後）
+  for (int i = 0; i < 4; ++i) {
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+    assert(q.dequeue(out));
+    assert(sharePriOf(out.apid) != 1);
+  }
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x04, kShareP1A, 200)));
+  // 下一次 dequeue（pos4，owner P2）→ 新事件被延後，計數再加一（若旗標沒清，計數不會動）
+  while (q.count(ComPriority::P0) < 8) {
+    assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+  }
+  assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  assert(q.dequeue(out));
+  assert(q.eventShareDelayed(1) == d1 + 1);
+}
+
 }  // namespace
 
 static int ComQueueLegacyMain() {
@@ -924,6 +1876,31 @@ static int ComQueueApidDropMain() {
   return 0;
 }
 
+static int ComQueueShareMain() {
+  test_share_p0_flood_p1_p2_protected();
+  test_share_p0_flood_with_tier2_full();
+  test_share_p0_idle_lent_to_p1_p2();
+  test_share_p1_idle_lent();
+  test_share_p2_idle_lent();
+  test_share_tier1_empty_lends_to_tier2_no_advance();
+  test_share_tier2_lent_advances_share_pos();
+  test_share_lend_advances_no_stuck_cell();
+  test_share_event_delayed_count();
+  test_share_ring_full_drop_newest();
+  test_share_disabled_legacy_behavior();
+  test_share_set_but_tiers_disabled();
+  test_share_invalid_config_rejected();
+  test_share_reject_event_dedup();
+  test_share_and_tiers_independent();
+  test_share_reconfigure_resets_pos();
+  test_share_existing_slot_tests_no_regression();
+  test_share_concurrent_enqueue_with_mutex();
+  test_share_per_pri_apid_cursor_independent();
+  test_share_setdepth_clears_evt_mark();
+  std::printf("ComQueueHostTest: all 20 share tests passed\n");
+  return 0;
+}
+
 // 真 F´ UT（gtest，ctest 會跑）；-DHOST_TEST_MAIN 時仍可用舊的 run_host_tests.sh 快速自測
 #ifdef HOST_TEST_MAIN
 int main() {
@@ -933,7 +1910,9 @@ int main() {
   if (rc2 != 0) return rc2;
   const int rc3 = ComQueueApidDropMain();
   if (rc3 != 0) return rc3;
-  return ComQueueReviewMain();
+  const int rc4 = ComQueueReviewMain();
+  if (rc4 != 0) return rc4;
+  return ComQueueShareMain();
 }
 #else
 #include <gtest/gtest.h>
@@ -941,4 +1920,5 @@ TEST(Wireless, ComQueueHostSuite) { ASSERT_EQ(0, ComQueueLegacyMain()); }
 TEST(Wireless, ComQueueTierSuite) { ASSERT_EQ(0, ComQueueTierMain()); }
 TEST(Wireless, ComQueueApidDropSuite) { ASSERT_EQ(0, ComQueueApidDropMain()); }
 TEST(Wireless, ComQueueReviewSuite) { ASSERT_EQ(0, ComQueueReviewMain()); }
+TEST(Wireless, ComQueueShareSuite) { ASSERT_EQ(0, ComQueueShareMain()); }
 #endif

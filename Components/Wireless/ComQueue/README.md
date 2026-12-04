@@ -51,6 +51,48 @@ GNSS fix 的 apid 尚未定義；拓樸整合時定好後，在 F´ 殼初始化
 - 檔案（`type == 0x03`，相機分塊等）：FIFO、滿了丟最新；排在同層狀態資料之後，所以相機分塊不會擠掉佇列統計幀。
 - 狀態資料之間：**依 apid 輪流**（每個 tier 一個「上次送到哪個 apid」游標，從游標之後找下一個有排隊的 apid），同層任何一個 apid 都不會被另一個壟斷。
 
+### tier1 內份額（Issue #64 後續 F-4）
+
+tier1 內原本「事件類跨 P0～P2 全部先送」，P0 一旦被事件灌滿，tier1 每個時槽都送事件，P1／P2 的狀態資料（姿態、健康）餓死（審查項 F-4）。份額把 tier1 內再按優先層保留發送機會。
+
+- `configureTierShares(p0Share, p1Share, p2Share)`；F´ 殼在 `loadParams()` 以參數 `tier1ShareP0`（預設 1）／`tier1ShareP1`（預設 3）／`tier1ShareP2`（預設 1）呼叫。
+- `(0,0,0)` → 關閉份額，行為與舊版完全一致（跨優先層事件先送）。Core 建構後預設關閉（既有 host 測試不用改）；F´ 殼以參數預設 1／3／1 啟用。
+- 部分為 0（會讓某一層沒有保留份額）或總和 > 255 → 拒絕（回 false、保留舊設定、不動任何狀態）。被拒絕時 F´ 殼發事件 `ShareConfigRejected(p0Share, p1Share, p2Share)`（warning low；同一組值只發一次），保留原設定。總和用 `uint16_t` 計算（`uint8_t` 會溢位：`100+100+100` 會變 44）。
+- 份額只在「分層已啟用（`tiersEnabled()`）且份額已啟用（`sharesEnabled()`）」時生效；份額已設但分層關閉時，行為是舊的嚴格優先（份額只存著、不生效）。
+
+#### 份額週期與挑選
+- 份額週期只在 tier1 內部，週期長 `S ＝ s0 + s1 + s2`（預設 5）；位置 `m_sharePos ∈ [0, S)`；格子排列 `[P0 × s0][P1 × s1][P2 × s2]`，位置所在格子的優先層叫**擁有者（owner）**。
+- 給定 `m_sharePos`：
+  1. **owner 有幀**（任何 type）→ 送 owner 的一幀。
+  2. **owner 空** → **借給 tier1 內其他優先層**：從 `m_lendCursor`（0..2）起依 P0→P1→P2 循環掃描、**跳過 owner**，第一個有幀的優先層拿到這一格；借出後 `m_lendCursor ＝ (拿到者 + 1) % 3`（循環輪流，讓被借出的份額在多個借用者之間平分，而不是永遠給 P0）。
+  3. 以上任一步送出一幀（owner 或借用者）→ `m_sharePos ＝ (m_sharePos + 1) % S`（**借出時也前進**）。
+  4. tier1 三層全空 → 回 false，`m_sharePos`、`m_lendCursor` 都不動；此時由 `dequeueTiered` 既有流程把 tier1 時槽借給 tier2（`tierEmptySlotLent(0)` 加一、**tier 週期位置 `m_slotPos` 不前進**）——份額位置同樣不前進，與「tier1 時槽被借給 tier2 不前進」一致。
+  5. 反過來 tier2 的時槽被借給 tier1（`dequeueTiered` 呼叫 `dequeueFromTier(0)`）：tier1 實際送出一幀，所以份額位置照常前進。
+- **為什麼借出要前進**（與 tier1→tier2 不前進不同）：若 owner 空而位置不動，位置會卡在 owner 的格子，後面的優先層只能靠「借」拿到幀，保留份額永遠輪不到——例：P1 閒置時位置卡在 P1 格，P0 灌滿事件會把 P2 餓死，等於 F-4 換個地方重現。tier1 借給 tier2 不前進的理由（保留 tier1 的相位）在 tier 層級仍成立，不受影響。
+
+#### 單一優先層內的挑選
+- 把原本 `pickFromTier` 的三步驟（事件類 FIFO → 狀態資料依 apid 輪流 → 其他 FIFO）抽成可重用的 `pickFromRange(firstPri, nPri, cursorSlot, out)`：
+  - 舊路徑：`pickFromTier(tier)` ＝ `pickFromRange(tierFirstPri(tier), tierPriCount(tier), tier, out)`，行為逐位元相同。
+  - 新路徑：`pickFromPri(p)` ＝ `pickFromRange(p, 1, 2 + p, out)`。
+- `m_apidCursor`／`m_apidCursorValid` 由 `[2]` 擴為 `[5]`：索引 0、1 給 tier（舊路徑），2～4 給 P0～P2（份額路徑，每個優先層各自輪流）。
+- 狀態資料「只留最新、同優先層依 apid 輪流」不變；檔案（0x03）仍排在同優先層的狀態資料之後。
+- 因為事件只在自己那一層內優先：**P2 的事件不再贏過 P1 的狀態資料**（舊行為會）。這是份額生效時的預期變化。
+
+#### 事件被延後計數
+- 事件類＝與層內規則相同（`type != 0x01 && type != 0x03`）。
+- 每個優先層（P0～P2）一個旗標 `m_evtDelayedMark[3]`＋一個計數 `m_evtDelayed[3]`。
+- 在份額路徑每次挑選前（含 owner 空而借出的情況），對每個優先層 `p`：若 `p ≠ 這次送出幀的優先層 q`、`p` 的環內有排隊的事件類幀、**且 p 的份額在本週期已用完**（`m_sharePos >= end_p`，其中 `end_p ＝ s0＋…＋s_p`，即 p 的格子已過），且 `m_evtDelayedMark[p] == false` → 計數加一並設旗標。
+- 旗標在該優先層**送出一個事件類幀**時清除（下一個排到隊首的事件才會再被計一次）；`setDepth` 清環時也清旗標；`configureTierShares` 成功時清所有旗標。
+- 語意＝「**隊首事件至少被延後過一個發送機會的次數**」（每個事件最多計一次），不是延後的總拍數。計數只在份額生效時累計。
+- 讀取：`eventShareDelayed(pri)`（pri 0..2，其餘回 0）、`eventShareDelayedTotal()`；F´ 遙測 `EventShareDelayed`（1 Hz）。
+
+#### 計數與診斷（份額）
+- `shareSent(pri)`：份額路徑下，各優先層送出的幀數（含借用）。
+- `shareLent(pri)`：各優先層「擁有的格子被借給別層」的次數。
+- `eventShareDelayed(pri)`／`eventShareDelayedTotal()`：見上。
+- 份額計數只走 F´ 遙測，**不進** 48 B 佇列統計幀（版面凍結；若要地面看到每優先層的延後數，需另案調整統計幀版面，會動 ICD）。
+- 單位是「幀」不是「空中時間」；份額不補償大幀（相機在 tier2，不影響 tier1 內份額）。
+
 ### 計數與診斷
 - 逐 apid 計數表（最多 `kMaxApidStats = 16` 個 apid，滿了歸入「其他」一格）：`enqueued`、`sent`、`coalesced`、`droppedFull`、`rejected`；`apidStats(index, out)` 讀取。
 - **計數語意**：
@@ -61,7 +103,7 @@ GNSS fix 的 apid 尚未定義；拓樸整合時定好後，在 F´ 殼初始化
   - 例：同 apid 連灌 3 次 → `enqueued = 3`、`coalesced = 2`、`sent = 1`（送出後排隊 0）。
 - `rejectMalformed()`：長度不足／過長／apid 超過 11 bit 的幀；F´ 殼在 `comIn_handler` 收到畸形幀時呼叫 `noteMalformed()` 計數。
 - `tierSent(tier)`、`tierEmptySlotLent(tier)`。
-- F´ 遙測：`RejectMalformed`、`Tier1Sent`、`Tier2Sent`、`LastDropApid`、`LastDropCount`；事件 `ApidDrop`（warning low，沿用 1 次／100 tick 節流）。
+- F´ 遙測：`RejectMalformed`、`Tier1Sent`、`Tier2Sent`、`LastDropApid`、`LastDropCount`、`EventShareDelayed`；事件 `ApidDrop`（warning low，沿用 1 次／100 tick 節流）、`ShareConfigRejected`（warning low，同一組值只發一次）。
 
 ### 逐 apid 丟包事件（`ApidDrop`／`LastDropApid`／`LastDropCount`）
 - 每次「滿丟」（`enqueue` 因該層環滿而拒收）或「拒收」（`noteMalformed` 收到畸形幀）時，Core 記錄 `lastDropApid`／`lastDropCount`（該 apid 的 `droppedFull ＋ rejected` 累計）。

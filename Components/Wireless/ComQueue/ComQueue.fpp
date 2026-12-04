@@ -105,6 +105,26 @@ module Components {
     event TierConfigRejected(tier1Slots: U8, tier2Slots: U8) \
       severity warning low \
       format "comQueue tier config rejected tier1Slots={} tier2Slots={} (kept previous)"
+
+    @ ---- Issue #64 後續 F-4：tier1 內份額（新參數／遙測／事件一律加在最後）----
+
+    @ tier1 內 P0 保留份額（份額週期格子數）；與 P1／P2 皆 0 時關閉份額（舊行為）。
+    @ 部分為 0 或總和超過 255 會被拒絕（保留原設定）
+    param tier1ShareP0: U8 default 1
+
+    @ tier1 內 P1 保留份額
+    param tier1ShareP1: U8 default 3
+
+    @ tier1 內 P2 保留份額
+    param tier1ShareP2: U8 default 1
+
+    @ 事件因份額用完而被延後的總次數（每個事件最多計一次；份額關閉時為 0）
+    telemetry EventShareDelayed: U32
+
+    @ tier1ShareP0／P1／P2 設定被拒絕（部分為 0，或總和超過 255）；保留原設定。同一組值只發一次
+    event ShareConfigRejected(p0Share: U8, p1Share: U8, p2Share: U8) \
+      severity warning low \
+      format "comQueue share config rejected p0={} p1={} p2={} (kept previous)"
   }
 
 }
