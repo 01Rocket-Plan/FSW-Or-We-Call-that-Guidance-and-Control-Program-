@@ -1901,6 +1901,185 @@ static int ComQueueShareMain() {
   return 0;
 }
 
+// ======================================================================
+// 審查 3（首席變異測試找到的缺口）：拒絕事件去重逐欄位比對、成功設定後重新武裝、
+// 事件延後旗標在分層開關後不殘留、舊路徑 apid 游標與份額游標互不共用
+// ======================================================================
+
+// R3-1. configureTiers 拒絕事件：去重要逐欄位比對（只差 tier1、只差 tier2 都算新的一組），
+//       成功設定（含 (0,0) 關閉）後同一組壞值要重新通知。
+//       殺：只比 tier1 不比 tier2、只比 tier2 不比 tier1、成功後不清去重記憶。
+void test_review3_tier_reject_dedupe_fields() {
+  ComQueueCore q;
+  DropRec dr;
+  q.setEventSink(&dr);
+  assert(!q.configureTiers(0, 5));
+  assert(dr.tierRejEmits == 1);
+  // 只差 tier2（tier1 同為 0）→ 新的一組
+  assert(!q.configureTiers(0, 6));
+  assert(dr.tierRejEmits == 2 && dr.tierRejA == 0 && dr.tierRejB == 6);
+  // 只差 tier1（tier2 同為 6 以外的 0）：(5,0) → (6,0)
+  assert(!q.configureTiers(5, 0));
+  assert(dr.tierRejEmits == 3);
+  assert(!q.configureTiers(6, 0));
+  assert(dr.tierRejEmits == 4 && dr.tierRejA == 6 && dr.tierRejB == 0);
+  // 總和超過 255：只差 tier1、只差 tier2
+  assert(!q.configureTiers(200, 100));
+  assert(dr.tierRejEmits == 5);
+  assert(!q.configureTiers(201, 100));
+  assert(dr.tierRejEmits == 6 && dr.tierRejA == 201 && dr.tierRejB == 100);
+  assert(!q.configureTiers(201, 101));
+  assert(dr.tierRejEmits == 7 && dr.tierRejA == 201 && dr.tierRejB == 101);
+  // 同一組不重複
+  assert(!q.configureTiers(201, 101));
+  assert(dr.tierRejEmits == 7);
+
+  // 有效設定後，「上一次被拒絕的那一組」要重新通知（記憶被清除）
+  ComQueueCore q2;
+  DropRec d2;
+  q2.setEventSink(&d2);
+  assert(!q2.configureTiers(0, 5));
+  assert(d2.tierRejEmits == 1);
+  assert(q2.configureTiers(3, 2));
+  assert(!q2.configureTiers(0, 5));
+  assert(d2.tierRejEmits == 2);
+  // (0,0) 關閉成功也要清記憶
+  assert(q2.configureTiers(0, 0));
+  assert(!q2.configureTiers(0, 5));
+  assert(d2.tierRejEmits == 3);
+}
+
+// R3-2. configureTierShares 拒絕事件：三個欄位各自單獨不同都算新的一組。
+//       殺：只比 p0、只比 p1、只比 p2 的任何一種缺漏比對。
+void test_review3_share_reject_dedupe_fields() {
+  ComQueueCore q;
+  DropRec dr;
+  q.setEventSink(&dr);
+  assert(q.configureTiers(4, 1));
+  assert(!q.configureTierShares(1, 0, 5));
+  assert(dr.shareRejEmits == 1);
+  // 只差 p0
+  assert(!q.configureTierShares(2, 0, 5));
+  assert(dr.shareRejEmits == 2 && dr.shareRejA == 2 && dr.shareRejB == 0 && dr.shareRejC == 5);
+  // 只差 p2
+  assert(!q.configureTierShares(2, 0, 6));
+  assert(dr.shareRejEmits == 3 && dr.shareRejA == 2 && dr.shareRejB == 0 && dr.shareRejC == 6);
+  // 只差 p1（p0 為 0 才會無效）
+  assert(!q.configureTierShares(0, 1, 6));
+  assert(dr.shareRejEmits == 4);
+  assert(!q.configureTierShares(0, 2, 6));
+  assert(dr.shareRejEmits == 5 && dr.shareRejA == 0 && dr.shareRejB == 2 && dr.shareRejC == 6);
+  // 總和超過 255：只差 p0／p1／p2
+  assert(!q.configureTierShares(100, 100, 100));
+  assert(dr.shareRejEmits == 6);
+  assert(!q.configureTierShares(101, 100, 100));
+  assert(dr.shareRejEmits == 7);
+  assert(!q.configureTierShares(101, 101, 100));
+  assert(dr.shareRejEmits == 8);
+  assert(!q.configureTierShares(101, 101, 101));
+  assert(dr.shareRejEmits == 9 && dr.shareRejA == 101 && dr.shareRejB == 101 && dr.shareRejC == 101);
+  // 同一組不重複
+  assert(!q.configureTierShares(101, 101, 101));
+  assert(dr.shareRejEmits == 9);
+  // 有效設定後同一組壞值要重新通知
+  assert(q.configureTierShares(1, 3, 1));
+  assert(!q.configureTierShares(101, 101, 101));
+  assert(dr.shareRejEmits == 10);
+  // 被拒絕期間保留舊設定
+  assert(q.tierShare(0) == 1 && q.tierShare(1) == 3 && q.tierShare(2) == 1);
+}
+
+// R3-3. 事件延後旗標不得在分層開關之後殘留：
+//       旗標已設起（P1 隊首事件已被計過一次）→ 分層關閉、事件由舊的嚴格優先路徑送出（不經份額路徑，
+//       不會清旗標）→ 分層重新啟用 → 新的隊首事件第一次被延後時，計數必須再加一。
+//       （修正前旗標殘留為 true，這次延後不會被計。）
+void test_review3_evt_mark_cleared_on_tier_toggle() {
+  ComQueueCore q;
+  shareSetup(q);
+  uint32_t evtSeq = 0;
+  uint32_t p2Seq = 0;
+  ComFrame out{};
+  auto topUp = [&]() {
+    while (q.count(ComPriority::P0) < 8) {
+      assert(q.enqueue(ComPriority::P0, mkTyped(0x02, kShareP0Evt, ++evtSeq)));
+    }
+    assert(q.enqueue(ComPriority::P2, mkTyped(0x01, kShareP2, ++p2Seq)));
+  };
+  // P0 灌滿、P2 灌滿、P1 空：走 4 幀到 pos=4（P1 份額已用完）
+  for (int i = 0; i < 4; ++i) {
+    topUp();
+    assert(q.dequeue(out));
+  }
+  // P1 排入事件類幀；下一次 dequeue（owner＝P2）→ 被延後，旗標設起
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x04, kShareP1A, 100)));
+  topUp();
+  assert(q.dequeue(out));
+  assert(sharePriOf(out.apid) == 2);
+  assert(q.eventShareDelayed(1) == 1);
+  // 關閉分層：嚴格優先把 P0 事件、再把 P1 事件送完（舊路徑不碰旗標）
+  assert(q.configureTiers(0, 0));
+  bool sawP1Evt = false;
+  for (int i = 0; i < 20 && !sawP1Evt; ++i) {
+    assert(q.dequeue(out));
+    if (out.apid == kShareP1A && out.type == 0x04) sawP1Evt = true;
+  }
+  assert(sawP1Evt);
+  assert(q.eventShareDelayed(1) == 1);  // 舊路徑不計數
+  // 重新啟用分層（份額維持啟用，份額位置維持上次的 0）：先清掉 P0 事件，讓 P1 空著走到 pos=4
+  assert(q.configureTiers(4, 1));
+  for (int i = 0; i < 4; ++i) {
+    topUp();
+    assert(q.dequeue(out));
+    assert(sharePriOf(out.apid) != 1);
+  }
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x04, kShareP1A, 200)));
+  topUp();
+  assert(q.dequeue(out));
+  assert(sharePriOf(out.apid) == 2);
+  assert(q.eventShareDelayed(1) == 2);  // 新事件第一次被延後，必須再計一次
+}
+
+// R3-4. 舊路徑（tier 游標）與份額路徑（P0～P2 游標）互不共用：
+//       份額路徑先把 P0、P1 的 apid 游標推到 0x101／0x301，關閉份額後舊路徑的第一次輪流必須從頭開始。
+//       殺：舊路徑游標槽搬到 2／3（與份額游標共用）的變異。
+void test_review3_legacy_cursor_independent_of_share_cursor() {
+  ComQueueCore q;
+  shareSetup(q);
+  ComFrame out{};
+  // 份額路徑：pos0 owner＝P0 → 送 P0 狀態 0x101（P0 游標＝0x101）
+  assert(q.enqueue(ComPriority::P0, mkTyped(0x01, 0x101, 20)));
+  assert(q.dequeue(out));
+  assert(out.apid == 0x101);
+  // pos1 owner＝P1 → 送 P1 狀態 0x301（P1 游標＝0x301）
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x01, 0x301, 20)));
+  assert(q.dequeue(out));
+  assert(out.apid == 0x301);
+  // 關閉份額（分層維持）→ 舊路徑。tier 時槽位置此時＝2（tier1 的格子）
+  assert(q.configureTierShares(0, 0, 0));
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x01, 0x100, 20)));
+  assert(q.enqueue(ComPriority::P1, mkTyped(0x01, 0x102, 20)));
+  assert(q.enqueue(ComPriority::P3, mkTyped(0x01, 0x300, 20)));
+  assert(q.enqueue(ComPriority::P3, mkTyped(0x01, 0x302, 20)));
+  // tier1 舊路徑游標尚未使用：先送最小 apid 0x100，再 0x102（若與 P0 游標 0x101 共用，第一幀會是 0x102）
+  assert(q.dequeue(out));
+  assert(out.apid == 0x100);
+  assert(q.dequeue(out));
+  assert(out.apid == 0x102);
+  // tier 時槽位置到 4＝tier2 的格子：tier2 舊路徑游標尚未使用 → 0x300
+  //（若與 P1 游標 0x301 共用，會先送 0x302）
+  assert(q.dequeue(out));
+  assert(out.apid == 0x300);
+}
+
+static int ComQueueReview3Main() {
+  test_review3_tier_reject_dedupe_fields();
+  test_review3_share_reject_dedupe_fields();
+  test_review3_evt_mark_cleared_on_tier_toggle();
+  test_review3_legacy_cursor_independent_of_share_cursor();
+  std::printf("ComQueueHostTest: all 4 review3 tests passed\n");
+  return 0;
+}
+
 // 真 F´ UT（gtest，ctest 會跑）；-DHOST_TEST_MAIN 時仍可用舊的 run_host_tests.sh 快速自測
 #ifdef HOST_TEST_MAIN
 int main() {
@@ -1912,7 +2091,9 @@ int main() {
   if (rc3 != 0) return rc3;
   const int rc4 = ComQueueReviewMain();
   if (rc4 != 0) return rc4;
-  return ComQueueShareMain();
+  const int rc5 = ComQueueShareMain();
+  if (rc5 != 0) return rc5;
+  return ComQueueReview3Main();
 }
 #else
 #include <gtest/gtest.h>
@@ -1921,4 +2102,5 @@ TEST(Wireless, ComQueueTierSuite) { ASSERT_EQ(0, ComQueueTierMain()); }
 TEST(Wireless, ComQueueApidDropSuite) { ASSERT_EQ(0, ComQueueApidDropMain()); }
 TEST(Wireless, ComQueueReviewSuite) { ASSERT_EQ(0, ComQueueReviewMain()); }
 TEST(Wireless, ComQueueShareSuite) { ASSERT_EQ(0, ComQueueShareMain()); }
+TEST(Wireless, ComQueueReview3Suite) { ASSERT_EQ(0, ComQueueReview3Main()); }
 #endif

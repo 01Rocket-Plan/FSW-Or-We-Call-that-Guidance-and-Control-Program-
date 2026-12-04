@@ -82,7 +82,7 @@ tier1 內原本「事件類跨 P0～P2 全部先送」，P0 一旦被事件灌�
 - 事件類＝與層內規則相同（`type != 0x01 && type != 0x03`）。
 - 每個優先層（P0～P2）一個旗標 `m_evtDelayedMark[3]`＋一個計數 `m_evtDelayed[3]`。
 - 在份額路徑每次挑選前（含 owner 空而借出的情況），對每個優先層 `p`：若 `p ≠ 這次送出幀的優先層 q`、`p` 的環內有排隊的事件類幀、**且 p 的份額在本週期已用完**（`m_sharePos >= end_p`，其中 `end_p ＝ s0＋…＋s_p`，即 p 的格子已過），且 `m_evtDelayedMark[p] == false` → 計數加一並設旗標。
-- 旗標在該優先層**送出一個事件類幀**時清除（下一個排到隊首的事件才會再被計一次）；`setDepth` 清環時也清旗標；`configureTierShares` 成功時清所有旗標。
+- 旗標在該優先層**送出一個事件類幀**時清除（下一個排到隊首的事件才會再被計一次）；`setDepth` 清環時也清旗標；`configureTierShares` 與（啟用分層的）`configureTiers` 成功時清所有旗標（分層關閉期間嚴格優先路徑會直接送出事件、不經份額路徑清旗標，重新啟用時不清會漏計第一次延後）。
 - 語意＝「**隊首事件至少被延後過一個發送機會的次數**」（每個事件最多計一次），不是延後的總拍數。計數只在份額生效時累計。
 - 讀取：`eventShareDelayed(pri)`（pri 0..2，其餘回 0）、`eventShareDelayedTotal()`；F´ 遙測 `EventShareDelayed`（1 Hz）。
 

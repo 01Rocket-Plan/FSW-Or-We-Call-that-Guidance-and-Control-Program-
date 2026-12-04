@@ -142,7 +142,16 @@ bool ComQueueCore::configureTiers(uint8_t tier1Slots, uint8_t tier2Slots) {
   m_tier1Slots = tier1Slots;
   m_tier2Slots = tier2Slots;
   m_slotPos = 0;
+  clearEvtDelayedMarks();
   return true;
+}
+
+void ComQueueCore::clearEvtDelayedMarks() {
+  // 分層關閉期間舊的嚴格優先路徑會直接送出事件、不經份額路徑清旗標；
+  // 殘留的旗標會讓重新啟用後的第一次延後漏計（審查 3）。只在「啟用」時清（關閉時無須清）。
+  m_evtDelayedMark[0] = false;
+  m_evtDelayedMark[1] = false;
+  m_evtDelayedMark[2] = false;
 }
 
 bool ComQueueCore::configureTierShares(uint8_t p0Share, uint8_t p1Share, uint8_t p2Share) {

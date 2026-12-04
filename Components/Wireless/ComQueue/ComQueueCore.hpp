@@ -231,6 +231,8 @@ class ComQueueCore {
 
   //! 份額路徑：tier1 內依份額週期挑一幀（owner 優先，owner 空則借給其他層）
   bool pickTier1Shared(ComFrame& out);
+  //! 清「事件被延後」旗標（分層設定變更時呼叫）
+  void clearEvtDelayedMarks();
   //! 份額路徑：單一優先層內挑一幀（事件 FIFO → 狀態依 apid 輪流 → 其他 FIFO）
   bool pickFromPri(uint8_t pri, ComFrame& out);
   //! 通用：在 [firstPri, firstPri+nPri) 內挑一幀；cursorSlot 指定 apid 游標格
