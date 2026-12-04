@@ -6,6 +6,10 @@
 //   - 有 TxDone IRQ 來源（真機，setTxDoneSource）：等 IRQ 才算送完。
 //   - 沒有（Sim／模型）：送出後佔 ceil(ToA / tickPeriod_us) 個 tick 才算送完，ToA 照 LoraTimeOnAir。
 //   - 兩種都一樣：超過「空中時間 + txTimeout_s」還沒完成 → TX_TIMEOUT。
+// 空中時間預算（issue #64 §2.5）：滑動視窗統計 LoRa 空中時間佔用率，超過門檻只計數＋發一次事件，
+//   不丟幀、不限速；非 LoRa 傳輸層（usesLoraAirtime()==false）不計入。
+//   精度：視窗切成 kBudgetBuckets 個環形桶，桶化的量化誤差為 ±1 桶（±1%），
+//   即實際有效視窗在 (N−1) 桶～N 桶之間，一個視窗內可能少算約 1 幀；測試容許誤差以此為準。
 #ifndef WIRELESS_RFDRIVERCORE_HPP
 #define WIRELESS_RFDRIVERCORE_HPP
 
@@ -27,6 +31,8 @@ enum class RfEvent : uint8_t {
   TX_TIMEOUT = 6,
   TX_FAIL = 7,
   FAULT = 8,
+  //! 空中時間預算超標（issue #64 §2.5）：只計數＋發一次，不丟幀、不限速
+  BUDGET_OVER = 9,
 };
 
 struct RfParams {
@@ -50,6 +56,13 @@ struct RfParams {
   LoraLdro lowDataRateOptimize = LoraLdro::AUTO;  // AUTO＝Tsym > 16 ms 開（Semtech §4.1.1.6）
   // 一次 tick() 的週期 µs。預設 10000（DsMcu 目前接在 rg100Hz）；正式 rate group 待定，改了要一起改
   uint32_t tickPeriod_us = 10000;
+
+  // ---- 空中時間預算（issue #64 §2.5）。新欄位一律加在最後 ----
+  // 滑動視窗長度（tick 數）。預設 1000 拍＝10 s @ 10 ms。
+  uint32_t budgetWindow_ticks = 1000;
+  // 視窗內空中時間佔用率上限（千分比）。0＝關閉檢查。
+  // 注意：這只是容量預警，不是法規值；台灣 920 MHz 功率／佔空比上限尚未查證。
+  uint16_t maxDutyPermille = 800;
 };
 
 //! RfParams 的 LoRa 欄位 → LoraModemConfig（空中時間公式的輸入）
@@ -124,6 +137,12 @@ class RfDriverCore {
   uint64_t lastTxAirtimeUs() const { return m_txAirtime_us; }
   uint32_t lastTxAirtimeTicks() const { return m_txAirtimeTicks; }
 
+  //! 目前滑動視窗內的空中時間佔用率（千分比，0..1000）。視窗長度 0 或關閉時回 0。
+  //! 精度 ±1 桶（±1%）：桶化量化誤差，見檔頭。
+  uint32_t dutyPermille() const;
+  //! 進入超標狀態的次數（回到門檻以下再重新武裝）
+  uint32_t budgetOverCount() const { return m_budgetOverCount; }
+
  private:
   void setState(DrvState s);
   void stepInit(double now_s);
@@ -132,6 +151,15 @@ class RfDriverCore {
   void stepTx(double now_s);
   void stepRx();
   void enterFault(RfEvent ev, uint32_t detail);
+
+  //! 空中時間預算：把一幀的空中時間記進環形桶，並檢查是否超標
+  void recordAirtime(uint64_t airtime_us);
+  //! 桶數（固定上限）：budgetWindow_ticks 切成 kBudgetBuckets 桶
+  static constexpr uint32_t kBudgetBuckets = 100;
+  //! 每桶幾個 tick（至少 1）
+  uint32_t bucketTicks() const;
+  //! 目前視窗內累計的空中時間（µs）
+  uint64_t windowAirtimeUs() const;
 
   IRfBus& m_bus;
   IRfSink& m_sink;
@@ -159,6 +187,17 @@ class RfDriverCore {
   uint32_t m_sentFrames = 0;
   uint32_t m_consecTxTimeouts = 0;
   uint32_t m_selftestTries = 0;
+
+  // ---- 空中時間預算（issue #64 §2.5）：固定上限環形桶，不配置記憶體 ----
+  // 每個桶存「該桶時間範圍內累計的空中時間 µs」。桶數固定 kBudgetBuckets。
+  uint64_t m_budgetBuckets[kBudgetBuckets]{};
+  //! 目前寫入的桶索引
+  uint32_t m_budgetHead = 0;
+  //! 目前桶已累積的 tick 數（到 bucketTicks() 就前進一格）
+  uint32_t m_budgetTickInBucket = 0;
+  //! 是否已進入超標狀態（節流：進入時發一次，回到門檻以下重新武裝）
+  bool m_budgetOver = false;
+  uint32_t m_budgetOverCount = 0;
 };
 
 }  // namespace Components

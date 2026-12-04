@@ -11,7 +11,16 @@
 namespace Components {
 
 ComQueue::ComQueue(const char* compName)
-    : ComQueueComponentBase(compName), m_core(), m_coreLock(), m_linkBusy(true), m_paramsLoaded(false), m_tlmDiv(0), m_txFrame() {
+    : ComQueueComponentBase(compName),
+      m_core(),
+      m_coreLock(),
+      m_linkBusy(true),
+      m_paramsLoaded(false),
+      m_tlmDiv(0),
+      m_statsDiv(0),
+      m_statsPeriod(0),
+      m_statsSeq(0),
+      m_txFrame() {
   m_core.setEventSink(this);
 }
 
@@ -36,6 +45,10 @@ void ComQueue::loadParams() {
   (void)m_core.setDepth(ComPriority::P3, this->paramGet_depthP3(v));
   (void)m_core.setDepth(ComPriority::P4, this->paramGet_depthP4(v));
   (void)m_core.setMaxPktsPerRun(this->paramGet_maxPktsPerRun(v));
+  // 分層排程：兩者皆 0 → 舊行為（嚴格優先＋登記制只留最新）
+  (void)m_core.configureTiers(this->paramGet_tier1Slots(v), this->paramGet_tier2Slots(v));
+  // 統計幀週期：只在這裡讀一次，run_handler 用成員變數（避免每拍 paramGet）
+  m_statsPeriod = static_cast<U32>(this->paramGet_statsPeriod_ticks(v));
 }
 
 void ComQueue::comIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::FrameContext&) {
@@ -43,11 +56,20 @@ void ComQueue::comIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg
   const U8* bytes = data.getData();
   const size_t len = static_cast<size_t>(data.getSize());
   if (bytes == nullptr || len < WirelessPkt::kHeaderBytes || len > sizeof(m_txFrame.data)) {
-    return;  // 不是 LogicalPacket：丟棄（上游被動同步呼叫，不回收 buffer）
+    // 不是 LogicalPacket：丟棄（上游被動同步呼叫，不回收 buffer），但一定要計數
+    Os::ScopeLock lock(m_coreLock);
+    m_core.noteMalformed(static_cast<uint8_t>(portNum));
+    return;
   }
   ComFrame f;
   f.type = bytes[0];
   f.apid = static_cast<uint16_t>((static_cast<uint16_t>(bytes[2]) << 8) | bytes[3]);
+  if ((f.apid & 0xF800u) != 0) {
+    // Framer 只收 11 bit APID，遲早會被擋；在這裡先計數（RejectMalformed 的定義含「apid 超過 11 bit」）
+    Os::ScopeLock lock(m_coreLock);
+    m_core.noteMalformed(static_cast<uint8_t>(portNum));
+    return;
+  }
   f.len = static_cast<uint32_t>(len);
   std::memcpy(f.data, bytes, len);
   Os::ScopeLock lock(m_coreLock);
@@ -75,6 +97,40 @@ void ComQueue::run_handler(FwIndexType, U32) {
     m_tlmDiv = 0;
     writeTlm();
   }
+  // 佇列統計幀：每 statsPeriod_ticks 自組一幀入自己的 P3（週期在 loadParams 讀入）
+  if (m_statsPeriod > 0) {
+    if (++m_statsDiv >= m_statsPeriod) {
+      m_statsDiv = 0;
+      Os::ScopeLock lock(m_coreLock);
+      enqueueQueueStats();
+    }
+  }
+}
+
+void ComQueue::enqueueQueueStats() {
+  // 呼叫端已持 m_coreLock
+  // 酬載 48 B（kStatsPayloadBytes）；LogicalPacket 總長 18＋48＝66 B ≤ kMaxPayload 225、≤ 256
+  uint8_t payload[ComQueueCore::kStatsPayloadBytes]{};
+  const uint8_t plen = m_core.buildStatsPayload(payload, sizeof(payload));
+  if (plen == 0) return;
+
+  WirelessPkt::Header h;
+  h.type = ComQueueCore::kTypeTlm;
+  h.source = kQueueStatsSource;
+  h.apid = kApidQueueStats;
+  h.seq = m_statsSeq++;
+  h.bootCount = 0;
+  h.t_s = static_cast<double>(this->getTime().getSeconds()) +
+          static_cast<double>(this->getTime().getUSeconds()) * 1e-6;
+  h.valid = true;
+
+  ComFrame f;
+  f.type = h.type;
+  f.apid = h.apid;
+  const size_t total = WirelessPkt::encode(h, payload, plen, f.data, sizeof(f.data));
+  if (total == 0) return;
+  f.len = static_cast<uint32_t>(total);
+  (void)m_core.enqueue(ComPriority::P3, f);
 }
 
 void ComQueue::sendFrame() {
@@ -93,10 +149,20 @@ void ComQueue::writeTlm() {
   this->tlmWrite_QueueHwmP4(m_core.hwm(ComPriority::P4));
   this->tlmWrite_DropCountTotal(m_core.dropCountTotal());
   this->tlmWrite_HighWater(m_core.highWater() ? 1 : 0);
+  // Issue #64 新增遙測
+  this->tlmWrite_RejectMalformed(m_core.rejectMalformed());
+  this->tlmWrite_Tier1Sent(m_core.tierSent(0));
+  this->tlmWrite_Tier2Sent(m_core.tierSent(1));
+  this->tlmWrite_LastDropApid(m_core.lastDropApid());
+  this->tlmWrite_LastDropCount(m_core.lastDropCount());
 }
 
 void ComQueue::onQueueFullDrop(ComPriority p, uint32_t dropCount) {
   this->log_WARNING_LO_QueueFullDrop(static_cast<ComQueuePriority::T>(static_cast<U8>(p)), dropCount);
+}
+
+void ComQueue::onApidDrop(uint16_t apid, uint32_t dropped, uint32_t rejected) {
+  this->log_WARNING_LO_ApidDrop(apid, dropped, rejected);
 }
 
 }  // namespace Components

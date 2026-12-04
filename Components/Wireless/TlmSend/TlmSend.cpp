@@ -4,6 +4,8 @@
 // ======================================================================
 #include "Components/Wireless/TlmSend/TlmSend.hpp"
 
+#include "Components/Wireless/TlmSend/CorePackCodec.hpp"
+
 namespace Components {
 
 TlmSend::TlmSend(const char* compName)
@@ -13,9 +15,12 @@ TlmSend::TlmSend(const char* compName)
   m_core.setProvider(this);
   m_core.setEventSink(this);
   m_core.setSource(TlmSource::DS);
-  // 預設速率＝FPP 預設（P1 10、P2 10、P3 100、P4 200 拍 @ rg100Hz）；parametersLoaded 會再套 prmDb 值
-  (void)m_core.addChannel(kApidP1, 10);
-  (void)m_core.addChannel(kApidP2, 10);
+  // 預設速率＝FPP 預設（CorePack 5 Hz、GPS 1 Hz、P3 100、P4 200 拍 @ rg100Hz）；
+  // P1／P2 佔位頻道預設停用（rateDiv=0＝停用，不佔頻寬）；parametersLoaded 會再套 prmDb 值
+  (void)m_core.addChannel(kApidCorePack, 20);
+  (void)m_core.addChannel(kApidGps, 100);
+  (void)m_core.addChannel(kApidP1, 0);
+  (void)m_core.addChannel(kApidP2, 0);
   (void)m_core.addChannel(kApidP3, 100);
   (void)m_core.addChannel(kApidP4, 200);
 }
@@ -37,6 +42,8 @@ void TlmSend::loadParams() {
   (void)m_core.setRateDiv(kApidP2, this->paramGet_APID_RATE_DIV_P2(v));
   (void)m_core.setRateDiv(kApidP3, this->paramGet_APID_RATE_DIV_P3(v));
   (void)m_core.setRateDiv(kApidP4, this->paramGet_APID_RATE_DIV_P4(v));
+  (void)m_core.setRateDiv(kApidCorePack, this->paramGet_APID_RATE_DIV_CORE(v));
+  (void)m_core.setRateDiv(kApidGps, this->paramGet_APID_RATE_DIV_GPS(v));
 }
 
 void TlmSend::run_handler(FwIndexType, U32) {
@@ -61,6 +68,10 @@ double TlmSend::now_s() {
 
 FwIndexType TlmSend::portForApid(U16 apid) {
   switch (apid) {
+    case kApidCorePack:
+      return 0;  // P1
+    case kApidGps:
+      return kGpsPktOutPort;  // 暫時 P1（見 kGpsPktOutPort 註解）
     case kApidP1:
       return 0;
     case kApidP2:
@@ -73,9 +84,18 @@ FwIndexType TlmSend::portForApid(U16 apid) {
 }
 
 uint16_t TlmSend::sample(uint16_t apid, uint8_t* buf, uint16_t cap) {
-  // TODO(無線組)：tlmIn 埠（各元件頻道，合約 §9）還沒有；接上前先送 4 B 佔位酬載＝tlmSend run 計數（大端），
-  // 讓 SIL 的 tlmSend → comQueue → framer → rfDriver 下行鏈真的有幀在跑。不含任何飛行狀態或任務門檻。
-  (void)apid;
+  // TODO(無線組)：tlmIn 埠（各元件頻道，合約 §9）還沒有；接上前 CorePack／GPS 先用固定測試值
+  // （欄位全 0、旗標 0）填滿版面，讓空中幀大小真實。真值等拓樸核准後接。
+  if (apid == kApidCorePack) {
+    CorePack::Pack p{};
+    // 欄位全 0、旗標 0（佔位；w 分量 0 不是合法四元數，但這是佔位）
+    return static_cast<uint16_t>(CorePack::encode(p, buf, cap));
+  }
+  if (apid == kApidGps) {
+    GpsPack::Pack p{};
+    return static_cast<uint16_t>(GpsPack::encode(p, buf, cap));
+  }
+  // 其他頻道（P1..P4 佔位）：4 B 佔位酬載＝tlmSend run 計數（大端）
   if (buf == nullptr || cap < 4) return 0;
   buf[0] = static_cast<uint8_t>(m_runCount >> 24);
   buf[1] = static_cast<uint8_t>(m_runCount >> 16);

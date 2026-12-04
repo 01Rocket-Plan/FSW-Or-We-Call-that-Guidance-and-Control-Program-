@@ -3,5 +3,55 @@
 - 負責：無線組（子Bot1）
 - Base ID：`0x8000`
 - 範圍：頻道取樣 → 邏輯封包（SampleHeader 對齊）→ `comQueue.comIn`
-- P1 暫定 10 Hz（`rateDiv=10` @ rg100Hz）
 - `t_s` 倒退發 `EVT_TIME_NONMONOTONIC`，仍送出
+
+## 幀與速率（Issue #64 §2.3）
+
+| 幀 | APID | 酬載 | 空中幀 | 預設速率 | 參數 |
+|---|---|---|---|---|---|
+| CorePack | `0x011`（待確認） | 18 B | 48 B | 5 Hz | `APID_RATE_DIV_CORE`＝20 |
+| GPS | `0x012`（待確認） | 16 B | 46 B | 1 Hz | `APID_RATE_DIV_GPS`＝100 |
+| P1 佔位 | `0x010` | 4 B | — | 停用 | `APID_RATE_DIV_P1`＝0 |
+| P2 佔位 | `0x020` | 4 B | — | 停用 | `APID_RATE_DIV_P2`＝0 |
+| P3 診斷 | `0x030` | 4 B | — | 1 Hz | `APID_RATE_DIV_P3`＝100 |
+| P4 可犧牲 | `0x040` | 4 B | — | 0.5 Hz | `APID_RATE_DIV_P4`＝200 |
+
+- 速率單位：tick 間隔（rg100Hz，1 拍＝10 ms）。**`rateDiv=0` 表示停用**（不排程、不取樣、不佔頻寬）；`addChannel` 與 `setRateDiv` 語意一致。
+- APID 數值（CorePack／GPS）待首席對照 `Components/Recorder/TELEMETRY_EVENT_DICTIONARY.md` 確認；Framer 只收 11 bit APID（`(apid & 0xF800) == 0`）。
+
+## 酬載版面
+
+### CorePack（18 B，大端）
+
+| 位移 | 型別 | 欄位 |
+|---|---|---|
+| [0..7] | 4×U16 | 舵機脈寬 µs（`pulse1_us..pulse4_us`） |
+| [8..15] | 4×I16 | 姿態四元數 w,x,y,z，縮放 ×32767（已歸一化；超範圍夾住） |
+| [16] | U8 | 旗標 bit0＝估態已對準（`aligned`）、bit1＝舵機鎖定（`locked`） |
+| [17] | U8 | 保留 0 |
+
+編解碼：`CorePackCodec.hpp`，namespace `Components::CorePack`（header-only 純函式）。
+
+### GPS（16 B，大端）
+
+| 位移 | 型別 | 欄位 |
+|---|---|---|
+| [0..3] | I32 | 緯度 1e-7° |
+| [4..7] | I32 | 經度 1e-7° |
+| [8..11] | I32 | 高度 mm |
+| [12] | U8 | fix 型態 |
+| [13] | U8 | 衛星數 |
+| [14..15] | U16 | 水平精度 cm |
+
+編解碼：`CorePackCodec.hpp`，namespace `Components::GpsPack`。
+
+## 路由
+
+- `portForApid`：CorePack → `pktOut[0]`（P1）；GPS → `kGpsPktOutPort`（目前＝0，走 P1）。
+- `pktOut[4]` 與 `comQueue.comIn[0]` 的拓樸線**這次不接**；之後 GPS 改走 P0 只需改 `kGpsPktOutPort` 常數＋拓樸。
+
+## 待辦
+
+- `tlmIn` 埠（CorePack／GPS 真值來源）尚未接；`sample()` 目前以固定測試值（欄位全 0、旗標 0）填滿版面，讓空中幀大小真實。
+- APID 數值待確認。
+- 相機分塊酬載上限由相機組定。
