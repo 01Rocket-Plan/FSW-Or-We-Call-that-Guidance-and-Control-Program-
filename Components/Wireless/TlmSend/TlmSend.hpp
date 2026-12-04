@@ -28,6 +28,11 @@ class TlmSend final : public TlmSendComponentBase,
   static constexpr U16 kApidP2 = 0x020;
   static constexpr U16 kApidP3 = 0x030;
   static constexpr U16 kApidP4 = 0x040;
+  //! 新幀 APID（待確認：需對照 Components/Recorder/TELEMETRY_EVENT_DICTIONARY.md）
+  static constexpr U16 kApidCorePack = 0x011;  //!< 待確認
+  static constexpr U16 kApidGps = 0x012;       //!< 待確認
+  //! GPS 目前走 P1（pktOut[0]）；pktOut[4]／comQueue.comIn[0] 拓樸未接，之後改 P0 只改此常數＋拓樸
+  static constexpr FwIndexType kGpsPktOutPort = 0;
   //! 遙測寫出間隔（rg100Hz 下 100 拍＝1 Hz）
   static constexpr U32 kTlmEveryTicks = 100;
 

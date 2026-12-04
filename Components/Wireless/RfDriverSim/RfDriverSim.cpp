@@ -71,6 +71,11 @@ class RfDriverSimImpl final : private IRfSink, private IRfTxQueue {
       case RfEvent::FAULT:
         m_owner.log_WARNING_HI_RfFault(detail);
         break;
+      case RfEvent::BUDGET_OVER:
+        // issue #64 §2.5：空中時間預算超標（只計數＋發一次，不丟幀、不限速）
+        // detail＝當下 dutyPermille
+        m_owner.log_WARNING_LO_BudgetOver(detail);
+        break;
       default:
         break;  // INIT_OK／SELFTEST_OK／READY 由 RfState 事件表示；TX_FAIL 走 TxDroppedCount 遙測
     }
@@ -146,6 +151,9 @@ void RfDriverSim::loadParams() {
   p.lowDataRateOptimize = (ldro == 0) ? LoraLdro::OFF : ((ldro == 1) ? LoraLdro::ON : LoraLdro::AUTO);
   // tickPeriod_us 要跟 run 掛的 rate group 一致：DsMcu 掛 rg100Hz → 10000 µs（FPP 預設）
   p.tickPeriod_us = this->paramGet_tickPeriod_us(v);
+  // 空中時間預算（issue #64 §2.5）
+  p.budgetWindow_ticks = this->paramGet_budgetWindow_ticks(v);
+  p.maxDutyPermille = this->paramGet_maxDutyPermille(v);
   RfDriverSimImpl& im = impl();
   im.m_core.configure(p);
 
@@ -183,6 +191,9 @@ void RfDriverSim::run_handler(FwIndexType, U32) {
     this->tlmWrite_TxDroppedCount(im.m_core.txDroppedCount());
     this->tlmWrite_SentFrames(im.m_core.sentFrames());
     this->tlmWrite_SimDropCount(im.m_dev.framesDropped());
+    // 空中時間預算（issue #64 §2.5）
+    this->tlmWrite_AirDutyPermille(im.m_core.dutyPermille());
+    this->tlmWrite_BudgetOverCount(im.m_core.budgetOverCount());
   }
 }
 

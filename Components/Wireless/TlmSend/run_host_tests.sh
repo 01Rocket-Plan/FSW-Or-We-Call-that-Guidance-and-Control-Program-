@@ -9,6 +9,7 @@ echo "== TlmSend host =="
 # shellcheck disable=SC2086
 $CXX -std=c++17 -DHOST_TEST_MAIN -I"$(git -C "$(dirname "$0")" rev-parse --show-toplevel)" -Wall -Wextra -I"$TS" \
   "$TS/test/TlmSendHostTest.cpp" "$TS/TlmSendCore.cpp" \
+  "$ROOT/Components/Wireless/RfDriver/LoraTimeOnAir.cpp" \
   -o /tmp/tlmsend_host_test
 /tmp/tlmsend_host_test
 echo "ALL TLMSEND HOST TESTS PASSED"

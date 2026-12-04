@@ -55,6 +55,13 @@ module Components {
     @ 一個 run tick 的 µs；預設 10000（DsMcu 接在 rg100Hz，Issue #60 第 4 項）。改 rate group 要一起改
     param tickPeriod_us: U32 default 10000
 
+    @ ---- 空中時間預算（issue #64 §2.5）；新 prm 加在最後 ----
+    @ 滑動視窗長度（tick 數）；預設 1000 拍＝10 s @ 10 ms
+    param budgetWindow_ticks: U32 default 1000
+    @ 視窗內空中時間佔用率上限（千分比）；0＝關閉檢查
+    @ 注意：只是容量預警，不是法規值；台灣 920 MHz 功率／佔空比上限尚未查證
+    param maxDutyPermille: U16 default 800
+
     telemetry State: RocketTypes.DrvState
     telemetry TxTimeoutCount: U32
     telemetry TxDroppedCount: U32
@@ -65,6 +72,14 @@ module Components {
       severity activity high format "RfDriverSim {} -> {}"
     event RfFault(code: U32) severity warning high format "RfDriverSim FAULT code={}"
     event RfTxTimeout(len: U32) severity warning low format "RfDriverSim TX timeout len={}"
+
+    @ ---- 空中時間預算（issue #64 §2.5）；新遙測／事件加在最後 ----
+    @ 目前滑動視窗內的空中時間佔用率（千分比）
+    telemetry AirDutyPermille: U32
+    @ 進入超標狀態的次數（回到門檻以下再重新武裝）
+    telemetry BudgetOverCount: U32
+    @ 空中時間預算超標（只計數＋發一次，不丟幀、不限速）；permille＝當下佔用率
+    event BudgetOver(permille: U32) severity warning low format "RfDriverSim air budget over permille={}"
   }
 
 }

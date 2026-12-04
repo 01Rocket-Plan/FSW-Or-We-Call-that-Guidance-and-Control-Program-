@@ -69,6 +69,42 @@ module Components {
     event HighWaterMark() \
       severity activity low \
       format "comQueue high water"
+
+    @ ---- Issue #64：分層排程（新參數／遙測／事件一律加在最後，不動既有順序）----
+
+    @ tier1（P0..P2）每週期保留的發送時槽數；與 tier2Slots 皆 0 時關閉分層（舊行為）
+    param tier1Slots: U8 default 4
+
+    @ tier2（P3..P4）每週期保留的發送時槽數
+    param tier2Slots: U8 default 1
+
+    @ 佇列統計幀（入自己的 P3）的發送間隔（拍，rg100Hz；500＝5 s）
+    param statsPeriod_ticks: U16 default 500
+
+    @ 畸形幀總數（長度不足／過長／apid 超過 11 bit）
+    telemetry RejectMalformed: U32
+
+    @ tier1 已送出幀數
+    telemetry Tier1Sent: U32
+
+    @ tier2 已送出幀數
+    telemetry Tier2Sent: U32
+
+    @ 最近一次丟包事件的 apid（0＝未記錄）
+    telemetry LastDropApid: U16
+
+    @ 最近一次丟包事件的累計數
+    telemetry LastDropCount: U32
+
+    @ 逐 apid 丟包／拒收事件（沿用 1 次／100 tick 節流）
+    event ApidDrop(apid: U16, dropped: U32, rejected: U32) \
+      severity warning low \
+      format "comQueue apid drop apid={} dropped={} rejected={}"
+
+    @ tier1Slots／tier2Slots 設定被拒絕（只有一邊是 0，或總和超過 255）；保留原設定。同一組值只發一次
+    event TierConfigRejected(tier1Slots: U8, tier2Slots: U8) \
+      severity warning low \
+      format "comQueue tier config rejected tier1Slots={} tier2Slots={} (kept previous)"
   }
 
 }
