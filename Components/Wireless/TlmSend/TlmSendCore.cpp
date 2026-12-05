@@ -12,11 +12,11 @@ TlmChannel* TlmSendCore::find(uint16_t apid) {
 bool TlmSendCore::addChannel(uint16_t apid, uint32_t rateDiv) {
   if (m_numCh >= kMaxChannels) return false;
   if (find(apid) != nullptr) return false;
-  if (rateDiv == 0) rateDiv = 1;
   TlmChannel& c = m_chans[m_numCh++];
   c.apid = apid;
+  // rateDiv=0＝停用（不佔頻寬）；>0＝啟用
   c.rateDiv = rateDiv;
-  c.enabled = true;
+  c.enabled = true;  // rateDiv==0 由 tick() 略過；enabled 只代表指令／操作員開關
   c.nextTick = 0;
   c.seq = 0;
   c.lastTs = 0.0;
@@ -34,7 +34,8 @@ bool TlmSendCore::setEnabled(uint16_t apid, bool en) {
 bool TlmSendCore::setRateDiv(uint16_t apid, uint32_t rateDiv) {
   TlmChannel* c = find(apid);
   if (c == nullptr) return false;
-  c->rateDiv = (rateDiv == 0) ? 1 : rateDiv;
+  // rateDiv=0＝停用（tick() 略過）；不碰 enabled，避免參數重載把 SET_ENABLED 關掉的頻道又打開（Review #64）
+  c->rateDiv = rateDiv;
   return true;
 }
 
@@ -50,6 +51,7 @@ void TlmSendCore::tick() {
   for (size_t i = 0; i < m_numCh; ++i) {
     TlmChannel& c = m_chans[i];
     if (!c.enabled) continue;
+    if (c.rateDiv == 0) continue;  // 防禦：停用頻道不排程
     if (nowTick < c.nextTick) continue;
 
     TlmPacket pkt{};

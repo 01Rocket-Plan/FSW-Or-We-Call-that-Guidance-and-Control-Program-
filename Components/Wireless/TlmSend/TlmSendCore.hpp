@@ -1,5 +1,6 @@
 // TlmSendCore：遙測排程（rg100Hz）；每 APID 獨立 U32 seq；t_s 來自 F´ 時間服務。
 // 若 t_s 倒退：發 EVT_TIME_NONMONOTONIC，仍照常送出（不夾時間）。
+// rateDiv=0 語意＝停用（不排程、不取樣）；addChannel／setRateDiv 一致。
 #ifndef WIRELESS_TLMSENDCORE_HPP
 #define WIRELESS_TLMSENDCORE_HPP
 
@@ -36,7 +37,7 @@ struct TlmPacket {
 
 struct TlmChannel {
   uint16_t apid = 0;
-  uint32_t rateDiv = 10;  // P1 10 Hz @ rg100Hz → 10
+  uint32_t rateDiv = 10;  // P1 10 Hz @ rg100Hz → 10；0＝停用
   bool enabled = true;
   uint32_t nextTick = 0;
   uint32_t seq = 0;
@@ -84,8 +85,10 @@ class TlmSendCore {
   void setProvider(ITlmChannelProvider* p) { m_provider = p; }
   void setEventSink(ITlmSendEvents* e) { m_events = e; }
 
+  //! rateDiv=0 表示停用（enabled=false）；>0 表示啟用並設定間隔
   bool addChannel(uint16_t apid, uint32_t rateDiv);
   bool setEnabled(uint16_t apid, bool en);
+  //! rateDiv=0 表示停用（enabled=false）；>0 表示啟用並設定間隔
   bool setRateDiv(uint16_t apid, uint32_t rateDiv);
 
   void setSource(TlmSource s) { m_src = s; }

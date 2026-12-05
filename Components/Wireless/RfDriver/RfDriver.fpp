@@ -78,6 +78,13 @@ module Components {
     @ 一次 run tick 的 µs；預設 10000（DsMcu 目前接在 rg100Hz）；正式 rate group 待定
     param tickPeriod_us: U32 default 10000
 
+    @ ---- 空中時間預算（issue #64 §2.5）；新 prm 加在最後 ----
+    @ 滑動視窗長度（tick 數）；預設 1000 拍＝10 s @ 10 ms
+    param budgetWindow_ticks: U32 default 1000
+    @ 視窗內空中時間佔用率上限（千分比）；0＝關閉檢查
+    @ 注意：只是容量預警，不是法規值；台灣 920 MHz 功率／佔空比上限尚未查證
+    param maxDutyPermille: U16 default 800
+
     telemetry State: RocketTypes.DrvState
     telemetry TxTimeoutCount: U32
     telemetry TxDroppedCount: U32
