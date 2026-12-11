@@ -1,10 +1,11 @@
 @ Servo formal identity types (model / role / channel enums and per-model pulse constants).
 @ Used by ServoDriver, SepServoDriver, and their Sim shells so the MCU/compiler knows
-@ which physical servo each topology instance is (SG90 TAIL vs SG90 GIMBAL vs MG996R SEP).
+@ which physical servo each topology instance is (MG90S TAIL vs SG90 GIMBAL vs MG996R SEP).
 module Components {
 
   @ Hardware model of the servo actuator
-  enum ServoModel { SG90, MG996R }
+  @ MG90S 接在最後，SG90=0／MG996R=1 的數值不變（SimCore 以 U8 對應）
+  enum ServoModel { SG90, MG996R, MG90S }
 
   @ Deployment role of a driver instance
   enum ServoRole { TAIL, GIMBAL, SEP }
@@ -24,6 +25,13 @@ module Components {
   constant SG90_PULSE_MAX_US = 2000
   constant SG90_NEUTRAL_US = 1500
   constant SG90_PWM_HZ = 50
+
+  @ MG90S pulse / rate constants (µs, Hz). Separate from SG90 even when numeric values match.
+  @ TowerPro MG90S datasheet: PWM period 20 ms (50 Hz), duty 1–2 ms.
+  constant MG90S_PULSE_MIN_US = 1000
+  constant MG90S_PULSE_MAX_US = 2000
+  constant MG90S_NEUTRAL_US = 1500
+  constant MG90S_PWM_HZ = 50
 
   @ MG996R pulse / rate constants (µs, Hz). lock/fire use min/max; neutral kept for symmetry.
   constant MG996R_PULSE_MIN_US = 1000

@@ -37,7 +37,7 @@ ServoDriver::ServoDriver(const char* compName)
       m_pwmHz(50),
       m_channelCount(4),
       m_selftestDeadline_s(1.0f),
-      m_model(Components::ServoModel::SG90),
+      m_model(Components::ServoModel::MG90S),  // 尾翼預設 MG90S（Edward 2026-12-12）
       m_role(Components::ServoRole::TAIL) {
   for (U16& p : m_out_us) {
     p = 1500;
@@ -136,8 +136,8 @@ bool ServoDriver::pwmSelftestOk() const {
 }
 
 bool ServoDriver::modelRoleOk() const {
-  // Formal identity: (SG90,TAIL,4) or (SG90,GIMBAL,2) only
-  if (m_model != Components::ServoModel::SG90) {
+  // Formal identity: (SG90|MG90S, TAIL, 4) or (SG90|MG90S, GIMBAL, 2) only
+  if (m_model != Components::ServoModel::SG90 && m_model != Components::ServoModel::MG90S) {
     return false;
   }
   if (m_role == Components::ServoRole::TAIL && m_channelCount == 4) {
@@ -150,10 +150,11 @@ bool ServoDriver::modelRoleOk() const {
 }
 
 U16 ServoDriver::clampPulse(U8 ch, U16 raw) {
-  // Model hard limits from Sg90Core (1000–2000 µs, 50 Hz identity), then
+  // Model hard limits from Sg90Core / Mg90sCore (both 1000–2000 µs, 50 Hz identity), then
   // optional tighter param window (calibration / mechanical stop).
   bool modelClamped = false;
-  U16 used = m_sg90.clampPulseUs(raw, modelClamped);
+  U16 used = (m_model == Components::ServoModel::MG90S) ? m_mg90s.clampPulseUs(raw, modelClamped)
+                                                        : m_sg90.clampPulseUs(raw, modelClamped);
   if (used < m_min_us) {
     used = m_min_us;
   } else if (used > m_max_us) {

@@ -1,6 +1,6 @@
 # Servo Model Cores
 
-Pure C++14 host-testable cores + simulators for SG90 and MG996R actuators.
+Pure C++14 host-testable cores + simulators for SG90, MG90S and MG996R actuators.
 No F´, no ESP-IDF, no sleeps, no wall-clock, no dynamic allocation in
 steady state. Constants match `ServoTypes` (FPP identity).
 
@@ -9,8 +9,10 @@ steady state. Constants match `ServoTypes` (FPP identity).
 | File | Responsibility |
 |---|---|
 | `Sg90Core.{hpp,cpp}`       | SG90 pulse clamp / map (1000–2000 µs, 50 Hz, **180° 定位型**) |
+| `Mg90sCore.{hpp,cpp}`      | MG90S pulse clamp / map (1000–2000 µs, 50 Hz, **180° 定位型**, metal gear) |
 | `Mg996rCore.{hpp,cpp}`     | MG996R pulse clamp / map (1000–2000 µs, 50 Hz, **180° 定位型**) + lock/fire accessors |
 | `Sg90SimDevice.{hpp,cpp}`  | 4-channel SG90 slew simulator |
+| `Mg90sSimDevice.{hpp,cpp}` | 4-channel MG90S slew simulator |
 | `Mg996rSimDevice.{hpp,cpp}`| 4-slot MG996R slew simulator (SEP uses 3) |
 
 ## 行程（2026-11-11 定案）
@@ -32,6 +34,7 @@ Edward 冷測確認手上的「360°」SG90／MG996R 是**連續旋轉版**（�
 | Model   | Datasheet spec    | `kSlewDegPerSec` |
 |---------|-------------------|------------------|
 | SG90    | ~0.10 s / 60°     | **600**          |
+| MG90S   | 0.10 s / 60° @ 4.8 V | **600**       |
 | MG996R  | ~0.17 s / 60°     | **353**          |
 
 These are nominal datasheet figures at moderate load and are explicitly
@@ -49,8 +52,8 @@ must not be baked in here.
 ## Integration (this tree)
 
 - Registered as F´ module `Components_Servo_ModelCores` via `Components/CMakeLists.txt`.
-- `ServoDriver` / `SepServoDriver` call `Sg90Core` / `Mg996rCore` for model hard-limit clamp (then optional tighter param window). Board pins stay in `Pwm/ServoPwmPins.hpp`.
-- `ServoDriverSim` / `SepServoDriverSim` feed commanded µs into `Sg90SimDevice` / `Mg996rSimDevice` and `tick(0.02)` each PWM period so SIL can observe shaft angle (telemetry names deferred).
+- `ServoDriver` / `SepServoDriver` call `Sg90Core` / `Mg90sCore` / `Mg996rCore` for model hard-limit clamp (then optional tighter param window). Board pins stay in `Pwm/ServoPwmPins.hpp`.
+- `ServoDriverSim` / `SepServoDriverSim` feed commanded µs into `Sg90SimDevice` / `Mg90sSimDevice` / `Mg996rSimDevice` and `tick(0.02)` each PWM period so SIL can observe shaft angle (telemetry names deferred).
 - Host: `CXX="python3 -m ziglang c++" bash Components/Servo/run_sim_host_tests.sh`
 
 ## Build integration (suggested)

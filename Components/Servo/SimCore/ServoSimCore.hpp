@@ -11,7 +11,7 @@ enum class DrvState : uint8_t { OFF, INIT, SELFTEST, READY, FAULT };
 enum class UvState : uint8_t { NOMINAL, UV_WARN, UV_SHED, UV_CRITICAL };
 enum class DropReason : uint8_t { NOT_READY, SEQ_DUP, SEQ_BACKWARD, INVALID };
 enum class FaultReason : uint8_t { SELFTEST_FAIL, SELFTEST_TIMEOUT, NV_READ_FAIL, MODEL_ROLE_MISMATCH };
-enum class ServoModel : uint8_t { SG90 = 0, MG996R = 1 };
+enum class ServoModel : uint8_t { SG90 = 0, MG996R = 1, MG90S = 2 };  // 數值同 FPP Components::ServoModel
 enum class ServoRole : uint8_t { TAIL = 0, GIMBAL = 1, SEP = 2 };
 enum class NeutralSource : uint8_t { CMD, TIMEOUT };
 

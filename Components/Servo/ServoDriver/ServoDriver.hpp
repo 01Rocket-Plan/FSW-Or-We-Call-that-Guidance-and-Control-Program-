@@ -1,8 +1,9 @@
-// ServoDriver.hpp — SG90 PWM driver (TAIL/GIMBAL); handshake + 50 Hz ZOH. Base 0x3000 / 0x3200.
+// ServoDriver.hpp — SG90/MG90S PWM driver (TAIL/GIMBAL); handshake + 50 Hz ZOH. Base 0x3000 / 0x3200.
 #ifndef COMPONENTS_SERVODRIVER_HPP
 #define COMPONENTS_SERVODRIVER_HPP
 
 #include "Components/Servo/ModelCores/Sg90Core.hpp"
+#include "Components/Servo/ModelCores/Mg90sCore.hpp"
 #include "Components/Servo/Pwm/PwmOut.hpp"
 #include "Components/Servo/ServoDriver/ServoDriverComponentAc.hpp"
 
@@ -69,7 +70,8 @@ class ServoDriver final : public ServoDriverComponentBase {
   F32 m_selftestDeadline_s;
   Components::ServoModel m_model;
   Components::ServoRole m_role;
-  Sg90Core m_sg90;  // formal SG90 pulse clamp/map (ServoTypes constants)
+  Sg90Core m_sg90;    // formal SG90 pulse clamp/map (ServoTypes constants)
+  Mg90sCore m_mg90s;  // formal MG90S pulse clamp/map (ServoTypes constants)
 };
 
 }  // namespace Components

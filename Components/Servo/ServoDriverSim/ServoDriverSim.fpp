@@ -46,13 +46,14 @@ module Components {
       severity warning high \
       format "ServoDriverSim model/role mismatch model={} role={} ch={}"
 
-    param model: ServoModel default ServoModel.SG90
+    @ Default MG90S = DS tail (mirrors ServoDriver). Gimbal sim instance must override model=SG90.
+    param model: ServoModel default ServoModel.MG90S
     param role: ServoRole default ServoRole.TAIL
-    param neutral_us: U16 default SG90_NEUTRAL_US
-    param pulse_min_us: U16 default SG90_PULSE_MIN_US
-    param pulse_max_us: U16 default SG90_PULSE_MAX_US
+    param neutral_us: U16 default MG90S_NEUTRAL_US
+    param pulse_min_us: U16 default MG90S_PULSE_MIN_US
+    param pulse_max_us: U16 default MG90S_PULSE_MAX_US
     param cmd_timeout_s: F32 default 0.05
-    param pwm_hz: U16 default SG90_PWM_HZ
+    param pwm_hz: U16 default MG90S_PWM_HZ
     param channel_count: U8 default 4
     param selftest_deadline_s: F32 default 1.0
   }

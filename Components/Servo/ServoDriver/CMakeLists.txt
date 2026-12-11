@@ -1,4 +1,4 @@
-# ServoDriver — SG90 TAIL/GIMBAL PWM driver (formal model/role in ServoTypes)
+# ServoDriver — SG90/MG90S TAIL/GIMBAL PWM driver (formal model/role in ServoTypes)
 set(SOURCE_FILES
   "${CMAKE_CURRENT_LIST_DIR}/ServoDriver.fpp"
   "${CMAKE_CURRENT_LIST_DIR}/ServoDriver.cpp"

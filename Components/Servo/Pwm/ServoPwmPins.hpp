@@ -26,7 +26,7 @@ constexpr U8 kLedcTimerShared = 0;   //!< 唯一允許的 timer；勿用 1–3
 constexpr U16 kPwmHz = 50;
 constexpr U8 kResBits = 14;
 
-//! DS 尾翼 SG90（ServoDriver base 0x3000）— TAIL_1..4
+//! DS 尾翼 MG90S（預設；SG90 仍允許）（ServoDriver base 0x3000）— TAIL_1..4
 //! MCU 組 v0.1 草案，pending Anatoly review：GPIO 25,26,27,14；HS ch 0–3
 constexpr U8 TAIL_GPIO[4] = {25, 26, 27, 14};
 constexpr U8 TAIL_LEDC_CH[4] = {0, 1, 2, 3};

@@ -14,7 +14,9 @@ echo "== ModelCores host tests =="
 $CXX -std=c++14 -Wall -Wextra -Werror -I"$ROOT" \
   "$H/ModelCores/test/ut/ModelCoresTest.cpp" \
   "$H/ModelCores/Sg90Core.cpp" \
+  "$H/ModelCores/Mg90sCore.cpp" \
   "$H/ModelCores/Mg996rCore.cpp" \
   "$H/ModelCores/Sg90SimDevice.cpp" \
+  "$H/ModelCores/Mg90sSimDevice.cpp" \
   "$H/ModelCores/Mg996rSimDevice.cpp" \
   -o /tmp/servo_modelcores_host_test && /tmp/servo_modelcores_host_test

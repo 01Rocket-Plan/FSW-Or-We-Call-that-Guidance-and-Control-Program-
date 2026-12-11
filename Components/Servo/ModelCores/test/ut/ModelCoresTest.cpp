@@ -12,6 +12,8 @@
 #include "Components/Servo/ModelCores/Mg996rSimDevice.hpp"
 #include "Components/Servo/ModelCores/Sg90Core.hpp"
 #include "Components/Servo/ModelCores/Sg90SimDevice.hpp"
+#include "Components/Servo/ModelCores/Mg90sCore.hpp"
+#include "Components/Servo/ModelCores/Mg90sSimDevice.hpp"
 
 namespace {
 
@@ -93,6 +95,42 @@ void testMapRoundTripSg90() {
   // Saturate beyond end-stops
   EXPECT_TRUE(core.angleToPulseUs(-200.0f) == 1000);
   EXPECT_TRUE(core.angleToPulseUs(+200.0f) == 2000);
+}
+
+void testClampAndMapMg90s() {
+  Mg90sCore core;
+  bool clamped = true;
+  EXPECT_TRUE(core.clampPulseUs(900, clamped) == 1000);
+  EXPECT_TRUE(clamped == true);
+  EXPECT_TRUE(core.clampPulseUs(2100, clamped) == 2000);
+  EXPECT_TRUE(clamped == true);
+  EXPECT_TRUE(core.clampPulseUs(1500, clamped) == 1500);
+  EXPECT_TRUE(clamped == false);
+  EXPECT_TRUE(core.neutralUs() == 1500);
+  EXPECT_TRUE(core.pwmHz() == 50);
+  EXPECT_NEAR(core.pulseToAngleDeg(1500), 0.0f, 1e-3f);
+  // MG90S travel 180 -> +/-90 (1000 us / 180 deg = 5.556 us/deg = 318.31 us/rad)
+  EXPECT_NEAR(core.pulseToAngleDeg(1000), -90.0f, 1.0f);
+  EXPECT_NEAR(core.pulseToAngleDeg(2000), +90.0f, 1.0f);
+  EXPECT_TRUE(core.angleToPulseUs(-90.0f) == 1000);
+  EXPECT_TRUE(core.angleToPulseUs(+90.0f) == 2000);
+  EXPECT_TRUE(core.angleToPulseUs(+30.0f) == 1667);  // ±30° = ±167 µs，同 SG90
+  EXPECT_TRUE(core.angleToPulseUs(+200.0f) == 2000);
+}
+
+void testMg90sSlew() {
+  Mg90sSimDevice dev;
+  EXPECT_NEAR(dev.angleDeg(0), 0.0f, 1e-3f);
+  dev.setCommandPulseUs(0, 2000);
+  dev.tick(0.05f);  // 600 deg/s * 0.05 s = 30 deg（datasheet 0.1 s/60° @ 4.8 V）
+  EXPECT_NEAR(dev.angleDeg(0), 30.0f, 2.0f);
+  for (int i = 0; i < 30; ++i) {
+    dev.tick(0.01f);
+  }
+  EXPECT_NEAR(dev.angleDeg(0), 90.0f, 1e-2f);
+  EXPECT_NEAR(dev.measuredPulseUs(0), 2000.0f, 1.0f);
+  dev.setCommandPulseUs(99, 1000);  // 超界通道忽略
+  EXPECT_NEAR(dev.angleDeg(0), 90.0f, 1e-2f);
 }
 
 void testMapRoundTripMg996r() {
@@ -223,6 +261,8 @@ int main() {
   testClampSg90();
   testClampMg996r();
   testMapRoundTripSg90();
+  testClampAndMapMg90s();
+  testMg90sSlew();
   testMapRoundTripMg996r();
   testSg90Slew();
   testMg996rSlew();

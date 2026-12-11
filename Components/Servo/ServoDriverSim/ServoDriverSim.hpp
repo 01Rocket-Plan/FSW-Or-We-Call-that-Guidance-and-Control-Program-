@@ -1,8 +1,9 @@
-// ServoDriverSim — Sim shell for ServoDriver. Core: SimCore + Sg90SimDevice. Bases 0x3080 / 0x3280.
+// ServoDriverSim — Sim shell for ServoDriver. Core: SimCore + Sg90SimDevice / Mg90sSimDevice. Bases 0x3080 / 0x3280.
 #ifndef COMPONENTS_SERVODRIVERSIM_HPP
 #define COMPONENTS_SERVODRIVERSIM_HPP
 #include "Components/Servo/ServoDriverSim/ServoDriverSimComponentAc.hpp"
 #include "Components/Servo/ModelCores/Sg90SimDevice.hpp"
+#include "Components/Servo/ModelCores/Mg90sSimDevice.hpp"
 #include "Components/Servo/SimCore/ServoSimCore.hpp"
 
 namespace Components {
@@ -33,7 +34,10 @@ class ServoDriverSim final : public ServoDriverSimComponentBase, private ServoSi
   F64 now_s();
 
   ServoSim::ServoSimCore m_core;
-  Sg90SimDevice m_sg90Dev;  // SIL shaft-angle slew (datasheet-nominal)
+  Sg90SimDevice m_sg90Dev;    // SIL shaft-angle slew (datasheet-nominal)
+  Mg90sSimDevice m_mg90sDev;  // SIL shaft-angle slew for MG90S (datasheet-nominal)
+  // 目前型號的模擬軸角：model=MG90S 用 Mg90sSimDevice，其餘用 Sg90SimDevice
+  F32 simAngleDeg(U8 ch) const { return (m_model == Components::ServoModel::MG90S) ? m_mg90sDev.angleDeg(ch) : m_sg90Dev.angleDeg(ch); }
   U16 m_out_us[4];
   U32 m_tick;
   U32 m_periodTicks;

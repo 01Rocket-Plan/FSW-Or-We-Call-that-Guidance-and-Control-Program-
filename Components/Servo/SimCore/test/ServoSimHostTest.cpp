@@ -223,6 +223,45 @@ static void tServoModelRoleMismatch() {
     CHECK(r.core.drvState() == DrvState::READY && r.sink.ready == 1 && r.sink.mismatch == 0);
   }
 }
+static void tServoMg90sCombos() {
+  // MG90S（金屬齒輪 9 g，180° 定位型）：允許 (MG90S,TAIL,4)、(MG90S,GIMBAL,2)；其餘 → FAULT reason 3
+  g_cases++; {  // 預設 model 仍是 SG90 + TAIL + 4 → READY（SG90 仍允許）
+    SRig r; r.boot();
+    CHECK(r.core.drvState() == DrvState::READY && r.sink.mismatch == 0);
+  }
+  g_cases++; {  // MG90S + TAIL + 4 → READY
+    SRig r; r.p.model = ServoModel::MG90S; r.p.role = ServoRole::TAIL; r.core.configure(r.p);
+    r.boot();
+    CHECK(r.core.drvState() == DrvState::READY && r.sink.ready == 1 && r.sink.mismatch == 0);
+    r.cmd(1, 1800, 1200, 1667, 1333); r.run(1);
+    CHECK(r.sink.pwm[0] == 1800 && r.sink.pwm[1] == 1200 && r.sink.pwm[2] == 1667 && r.sink.pwm[3] == 1333);
+  }
+  g_cases++; {  // MG90S + GIMBAL + 2 → READY
+    SRig r(2); r.p.model = ServoModel::MG90S; r.p.role = ServoRole::GIMBAL; r.core.configure(r.p);
+    r.boot();
+    CHECK(r.core.drvState() == DrvState::READY && r.sink.ready == 1 && r.sink.mismatch == 0);
+  }
+  g_cases++; {  // MG90S + TAIL 但 channel_count=2 → FAULT
+    SRig r(2); r.p.model = ServoModel::MG90S; r.p.role = ServoRole::TAIL; r.core.configure(r.p);
+    r.boot();
+    CHECK(r.core.drvState() == DrvState::FAULT && r.sink.lastFault == FaultReason::MODEL_ROLE_MISMATCH);
+  }
+  g_cases++; {  // MG90S + GIMBAL 但 channel_count=4 → FAULT
+    SRig r(4); r.p.model = ServoModel::MG90S; r.p.role = ServoRole::GIMBAL; r.core.configure(r.p);
+    r.boot();
+    CHECK(r.core.drvState() == DrvState::FAULT && r.sink.lastFault == FaultReason::MODEL_ROLE_MISMATCH && r.sink.lastCh == 4);
+  }
+  g_cases++; {  // MG90S + SEP（ServoSimCore 角色 SEP）→ FAULT
+    SRig r; r.p.model = ServoModel::MG90S; r.p.role = ServoRole::SEP; r.core.configure(r.p);
+    r.boot();
+    CHECK(r.core.drvState() == DrvState::FAULT && r.sink.mismatch == 1 && r.sink.lastModel == ServoModel::MG90S);
+    CHECK(r.sink.lastFault == FaultReason::MODEL_ROLE_MISMATCH);
+  }
+  g_cases++; {  // Sim 列舉數值須與 FPP ServoModel 一致：SG90=0, MG996R=1, MG90S=2
+    CHECK(static_cast<uint8_t>(ServoModel::SG90) == 0 && static_cast<uint8_t>(ServoModel::MG996R) == 1 &&
+          static_cast<uint8_t>(ServoModel::MG90S) == 2);
+  }
+}
 static void tSepModelRoleMismatch() {
   g_cases++; {  // SG90 + SEP invalid
     PRig r; r.p.model = ServoModel::SG90; r.p.role = ServoRole::SEP; r.core.configure(r.p);
@@ -230,6 +269,13 @@ static void tSepModelRoleMismatch() {
     CHECK(r.core.drvState() == DrvState::FAULT);
     CHECK(r.sink.lastFault == FaultReason::MODEL_ROLE_MISMATCH);
     CHECK(r.sink.mismatch == 1 && r.sink.ready == 0);
+  }
+  g_cases++; {  // MG90S + SEP invalid（分離只能 MG996R）→ FAULT, MODEL_ROLE_MISMATCH（reason 3）
+    PRig r; r.p.model = ServoModel::MG90S; r.p.role = ServoRole::SEP; r.core.configure(r.p);
+    r.boot();
+    CHECK(r.core.drvState() == DrvState::FAULT);
+    CHECK(r.sink.lastFault == FaultReason::MODEL_ROLE_MISMATCH);
+    CHECK(r.sink.mismatch == 1 && r.sink.ready == 0 && r.sink.lastModel == ServoModel::MG90S);
   }
   g_cases++; {  // MG996R + TAIL invalid
     PRig r; r.p.model = ServoModel::MG996R; r.p.role = ServoRole::TAIL; r.core.configure(r.p);
@@ -245,6 +291,7 @@ static void tSepModelRoleMismatch() {
 int main() {
   tServoHandshake(); tServoFault(); tServoClamp(); tServoSeq(); tServoLockNeutral(); tServoBootLockedNoEvent(); tServoTimeout(); tServoTimeoutEdges(); tServoUv(); tGimbalTwoCh();
   tServoModelRoleMismatch();
+  tServoMg90sCombos();
   tSepHandshake(); tSepFireOnce(); tSepNvPersist(); tSepNvWriteFail(); tSepSeqAndInvalid(); tSepNoTimeoutAndUv(); tSepThreeOnly();
   tSepModelRoleMismatch();
   std::printf("%s: %d cases, %d failures\n", g_fail ? "FAILED" : "PASSED", g_cases, g_fail);

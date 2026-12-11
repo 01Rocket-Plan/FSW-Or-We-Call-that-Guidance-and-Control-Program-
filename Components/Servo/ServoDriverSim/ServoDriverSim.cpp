@@ -17,7 +17,7 @@ ServoDriverSim::ServoDriverSim(const char* compName)
       m_periodTicks(20),
       m_started(false),
       m_lockNeutral(false),
-      m_model(Components::ServoModel::SG90),
+      m_model(Components::ServoModel::MG90S),  // 尾翼預設 MG90S（Edward 2026-12-12）
       m_role(Components::ServoRole::TAIL) {}
 
 void ServoDriverSim::parametersLoaded() {
@@ -51,9 +51,11 @@ void ServoDriverSim::schedIn_handler(FwIndexType, U32) {
   if (++m_tick < m_periodTicks) return;  // 50 Hz 零階保持：每個 PWM 週期推進核心一次
   m_tick = 0;
   m_core.tick();
-  // Advance SG90 shaft-angle sim by one PWM period (50 Hz → 0.02 s).
-  // Angle available via m_sg90Dev.angleDeg(ch) for future SIL telemetry.
-  m_sg90Dev.tick(static_cast<F32>(m_periodTicks) / 1000.0f);  // rg1kHz → PWM period
+  // Advance SG90/MG90S shaft-angle sim by one PWM period (50 Hz → 0.02 s).
+  // Angle available via angleDeg(ch) for future SIL telemetry.
+  const F32 dt_s = static_cast<F32>(m_periodTicks) / 1000.0f;  // rg1kHz → PWM period
+  m_sg90Dev.tick(dt_s);
+  m_mg90sDev.tick(dt_s);
   // F´ v4：匿名陣列成員是原生 C 陣列，直接用 = {…} 初始化再傳參考
   RocketTypes::ServoCmd::Type_of_pulse_us pulses = {m_out_us[0], m_out_us[1], m_out_us[2], m_out_us[3]};
   if (this->isConnected_pwmOut_OutputPort(0)) {
@@ -75,7 +77,8 @@ void ServoDriverSim::uvIn_handler(FwIndexType, const RocketTypes::UvState& st) {
 void ServoDriverSim::pwmOut(uint8_t ch, uint16_t used_us) {
   if (ch < 4) {
     m_out_us[ch] = used_us;
-    m_sg90Dev.setCommandPulseUs(ch, used_us);  // µs → slew sim
+    m_sg90Dev.setCommandPulseUs(ch, used_us);   // µs → slew sim
+    m_mg90sDev.setCommandPulseUs(ch, used_us);
   }
 }
 
