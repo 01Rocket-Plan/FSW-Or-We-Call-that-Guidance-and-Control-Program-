@@ -1,0 +1,6 @@
+module DsMcu {
+
+  @ 無線鏈路驅動（由 CMake 選項 LINK_PHY=@LINK_PHY@ 選擇，預設 WIFI；拓樸只寫一次）
+  instance linkDriver: Components.@LINK_DRIVER_TYPE@ base id @LINK_DRIVER_BASE_ID@
+
+}

@@ -37,7 +37,7 @@ module DsMcu {
     instance tlmSend
     instance comQueue
     instance framer
-    instance rfDriverSim
+    instance linkDriver
 
     # ------------------------------------------------------------ 樣板連線
     command connections instance CdhCore.cmdDisp
@@ -85,12 +85,12 @@ module DsMcu {
       rg1kHz.RateGroupMemberOut[4] -> actuatorMgr.schedIn
       rg1kHz.RateGroupMemberOut[5] -> platform.schedIn
 
-      # 100 Hz（Core 0）：氣壓；無線下行鏈照資料流順序 tlmSend → comQueue → rfDriverSim（Issue #60）
+      # 100 Hz（Core 0）：氣壓；無線下行鏈照資料流順序 tlmSend → comQueue → linkDriver（LINK_PHY 預設 WIFI）
       rateGroupDriver.CycleOut[Ports_RateGroups.rg100Hz] -> rg100Hz.CycleIn
       rg100Hz.RateGroupMemberOut[0] -> baroDriverSim.schedIn
       rg100Hz.RateGroupMemberOut[1] -> tlmSend.run
       rg100Hz.RateGroupMemberOut[2] -> comQueue.run
-      rg100Hz.RateGroupMemberOut[3] -> rfDriverSim.run
+      rg100Hz.RateGroupMemberOut[3] -> linkDriver.run
 
       # 1 Hz
       rateGroupDriver.CycleOut[Ports_RateGroups.rg1Hz] -> rg1Hz.CycleIn
@@ -144,13 +144,13 @@ module DsMcu {
       tlmSend.pktOut[2] -> comQueue.comIn[3]
       tlmSend.pktOut[3] -> comQueue.comIn[4]
 
-      # comQueue → framer → rfDriverSim；rfDriverSim 忙碌／就緒回 comQueue
+      # comQueue → framer → linkDriver；linkDriver 忙碌／就緒回 comQueue
       comQueue.buffOut -> framer.comIn
-      framer.framedOut -> rfDriverSim.dataIn
-      rfDriverSim.comStatusOut -> comQueue.comStatusIn
+      framer.framedOut -> linkDriver.dataIn
+      linkDriver.comStatusOut -> comQueue.comStatusIn
 
-      # 待接：rfDriverSim.dataOut → deframer → uplinkAuth（上行）；comQueue.comIn[0] ← P0 事件來源；
-      #       tlmSend 的頻道輸入（tlmIn，合約 §9）；rfDriverSim.healthOut → 健康監看
+      # 待接：linkDriver.dataOut → 上行路徑（本 PR 維持未接線）；comQueue.comIn[0] ← P0 事件來源（須另行核准）；
+      #       tlmSend 的頻道輸入（tlmIn，合約 §9）；linkDriver.healthOut → 健康監看
     }
 
   }

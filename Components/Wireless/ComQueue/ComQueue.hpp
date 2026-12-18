@@ -4,9 +4,9 @@
 //
 // comIn[k] ＝ 優先層 Pk（埠號就是層號）；guarded → F´ 元件 mutex 已序列化各 comIn。
 // run（sync）另用 m_coreLock 跟 comIn 互斥，再把 Core 吐出的幀「放開鎖之後」才往下游送
-// （下游 framer → rfDriver.comStatusOut 會同步回呼 comStatusIn，不可在持鎖時呼叫）。
-// 每次 run：先 runEmit 取 1 幀（同時推進丟包節流／高水位），之後每送 1 幀就重看 rfDriver 忙碌狀態，
-// 最多 maxPktsPerRun 幀；rfDriver 回報忙碌就停，不會把幀取出來又送不出去。
+// （下游 framer → linkDriver.comStatusOut 會同步回呼 comStatusIn，不可在持鎖時呼叫）。
+// 每次 run：先 runEmit 取 1 幀（同時推進丟包節流／高水位），之後每送 1 幀就重看 鏈路驅動（linkDriver）忙碌狀態，
+// 最多 maxPktsPerRun 幀；鏈路驅動回報忙碌就停，不會把幀取出來又送不出去。
 //
 // Issue #64：分層排程（tier1＝P0..P2、tier2＝P3..P4）由參數 tier1Slots／tier2Slots 啟用；
 // 每 statsPeriod_ticks 自組一幀佇列統計（LogicalPacket type=0x01、apid=kApidQueueStats）
@@ -62,7 +62,7 @@ class ComQueue final : public ComQueueComponentBase, private IComQueueEvents {
 
   ComQueueCore m_core;
   Os::Mutex m_coreLock;
-  //! rfDriver 回報的忙碌狀態；開機先當忙碌，等 rfDriver READY 送 SUCCESS
+  //! 鏈路驅動（linkDriver）回報的忙碌狀態；開機先當忙碌，等鏈路驅動 READY 送 SUCCESS
   bool m_linkBusy;
   bool m_paramsLoaded;
   U32 m_tlmDiv;

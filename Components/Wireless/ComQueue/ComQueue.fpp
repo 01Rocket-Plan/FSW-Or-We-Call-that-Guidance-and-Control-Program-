@@ -31,7 +31,7 @@ module Components {
     @ 下一幀 → framer.comIn
     output port buffOut: Svc.ComDataWithContext
 
-    @ rfDriver 忙碌／就緒
+    @ 鏈路驅動（linkDriver）忙碌／就緒
     @ F´ v4：通訊狀態埠是 Fw.SuccessCondition（舊 stub 的 Svc.ComStatus 在真 F´ 不存在）
     sync input port comStatusIn: Fw.SuccessCondition
 
