@@ -322,6 +322,184 @@ void test_learn_peer_from_rx() {
   CHECK(core.rxFrames() == 1u);
 }
 
+
+void test_uplink_512b_no_truncation() {
+  Rig r;
+  r.hal.setAssociated(true);
+  r.hal.setPeerAvailable(true);
+  r.drv.start();
+  r.step(3);
+  CHECK(r.drv.state() == DrvState::READY);
+
+  // 300 B (>256 B, <=512 B) 經 WifiLinkCore + RfDriverCore::stepRx() 整幀送達，不截斷
+  std::vector<uint8_t> pkt300(300u);
+  for (std::size_t i = 0; i < pkt300.size(); ++i) pkt300[i] = static_cast<uint8_t>((i * 7u + 3u) & 0xFFu);
+  r.sink.uplink.clear();
+  r.hal.injectRx(pkt300.data(), static_cast<uint32_t>(pkt300.size()));
+  r.step(1);
+  CHECK(r.sink.uplink.size() == 300u);
+  CHECK(r.sink.uplink == pkt300);
+
+  // 512 B 滿上限不截斷
+  std::vector<uint8_t> pkt512(512u);
+  for (std::size_t i = 0; i < pkt512.size(); ++i) pkt512[i] = static_cast<uint8_t>((i * 13u + 1u) & 0xFFu);
+  r.sink.uplink.clear();
+  r.hal.injectRx(pkt512.data(), static_cast<uint32_t>(pkt512.size()));
+  r.step(1);
+  CHECK(r.sink.uplink.size() == 512u);
+  CHECK(r.sink.uplink == pkt512);
+
+  // 513 B 超過上限：整包丟、計溢位、不交半幀
+  std::vector<uint8_t> pkt513(513u, 0xAAu);
+  r.sink.uplink.clear();
+  const uint32_t dropsBefore = r.link.rxOverflowDrops();
+  r.hal.injectRx(pkt513.data(), static_cast<uint32_t>(pkt513.size()));
+  r.step(1);
+  CHECK(r.sink.uplink.empty());
+  CHECK(r.link.rxOverflowDrops() == dropsBefore + 1u);
+}
+
+void test_static_ip_and_dhcp_config() {
+  // 靜態 IP（DsMcu 暫定：192.168.4.11，遮罩 255.255.255.0，閘道 192.168.4.1）
+  {
+    WifiRadioConfig c;
+    c.mode = WifiHalMode::STA;
+    c.staticIp = 0xC0A8040Bu;
+    c.subnetMask = 0xFFFFFF00u;
+    c.gatewayIp = 0xC0A80401u;
+    c.peerIp = 0xC0A80401u;
+    c.localPort = 4211u;
+    c.peerPort = 4211u;
+    WifiHalSim hal;
+    FakeCredStore creds;
+    WifiLinkCore core(hal, creds);
+    core.configure(c);
+    CHECK(core.init());
+    CHECK(hal.lastConfig().staticIp == 0xC0A8040Bu);
+    CHECK(hal.lastConfig().subnetMask == 0xFFFFFF00u);
+    CHECK(hal.lastConfig().gatewayIp == 0xC0A80401u);
+    CHECK(hal.lastConfig().peerIp == 0xC0A80401u);
+    CHECK(hal.lastConfig().peerPort == 4211u);
+  }
+  // staticIp == 0 維持 DHCP
+  {
+    WifiRadioConfig c;
+    c.mode = WifiHalMode::STA;
+    c.staticIp = 0u;
+    WifiHalSim hal;
+    FakeCredStore creds;
+    WifiLinkCore core(hal, creds);
+    core.configure(c);
+    CHECK(core.init());
+    CHECK(hal.lastConfig().staticIp == 0u);
+  }
+}
+
+void test_distinct_node_udp_ports() {
+  // 三個 STA 客戶端各有獨立地面 UDP 埠（DsMcu 4211 / UsMcu 4212 / ESP32-CAM 4213）
+  const uint16_t ports[3] = {4211u, 4212u, 4213u};
+  const uint32_t ips[3] = {0xC0A8040Bu, 0xC0A8040Cu, 0xC0A8040Du};
+  WifiHalSim hals[3];
+  FakeCredStore creds;
+  for (int i = 0; i < 3; ++i) {
+    WifiRadioConfig c;
+    c.staticIp = ips[i];
+    c.peerIp = 0xC0A80401u;
+    c.localPort = ports[i];
+    c.peerPort = ports[i];
+    WifiLinkCore core(hals[i], creds);
+    core.configure(c);
+    CHECK(core.init());
+    CHECK(hals[i].lastConfig().staticIp == ips[i]);
+    CHECK(hals[i].lastConfig().peerPort == ports[i]);
+  }
+  CHECK(hals[0].lastConfig().peerPort != hals[1].lastConfig().peerPort);
+  CHECK(hals[1].lastConfig().peerPort != hals[2].lastConfig().peerPort);
+  CHECK(hals[0].lastConfig().peerPort != hals[2].lastConfig().peerPort);
+}
+
+void test_nonblocking_reconnect_backoff() {
+  WifiHalSim hal;
+  FakeCredStore creds;
+  WifiLinkCore core(hal, creds);
+  WifiRadioConfig c;
+  c.mode = WifiHalMode::STA;
+  core.configure(c);
+
+  WifiReconnectConfig rc;
+  rc.initialBackoff_ms = 500u;
+  rc.maxBackoff_ms = 5000u;
+  core.configureReconnect(rc);
+
+  CHECK(core.init());
+  hal.setPeerAvailable(true);
+  hal.setAssociated(true);
+  core.service(1000u);
+  CHECK(core.linkUp());
+  CHECK(core.reconnectCount() == 0u);
+
+  // 斷線：不阻塞，500 ms 前不觸發重連
+  hal.setAssociated(false);
+  core.service(1100u);  // 排程在 1100 + 500 = 1600 ms
+  CHECK(!core.linkUp());
+  CHECK(core.reconnectLogic().pending());
+  CHECK(core.reconnectLogic().backoffMs() == 500u);
+  CHECK(hal.reconnectRequests() == 0u);
+
+  core.service(1599u);
+  CHECK(hal.reconnectRequests() == 0u);
+
+  // 第 1 次重連 @ 1600 ms → 下次退避 1000 ms (2600 ms)
+  core.service(1600u);
+  CHECK(hal.reconnectRequests() == 1u);
+  CHECK(core.reconnectCount() == 1u);
+  CHECK(core.reconnectLogic().backoffMs() == 1000u);
+
+  // 第 2 次 @ 2600 ms → 退避 2000 ms (4600 ms)
+  core.service(2600u);
+  CHECK(hal.reconnectRequests() == 2u);
+  CHECK(core.reconnectLogic().backoffMs() == 2000u);
+
+  // 第 3 次 @ 4600 ms → 退避 4000 ms (8600 ms)
+  core.service(4600u);
+  CHECK(hal.reconnectRequests() == 3u);
+  CHECK(core.reconnectLogic().backoffMs() == 4000u);
+
+  // 第 4 次 @ 8600 ms → 退避夾在上限 5000 ms (13600 ms)
+  core.service(8600u);
+  CHECK(hal.reconnectRequests() == 4u);
+  CHECK(core.reconnectLogic().backoffMs() == 5000u);
+
+  // 模擬連回來：清除 pending 並重設退避
+  hal.setAutoReconnectOnRequest(true);
+  core.service(13600u);
+  CHECK(core.linkUp());
+  CHECK(!core.reconnectLogic().pending());
+  CHECK(core.reconnectLogic().backoffMs() == 0u);
+  CHECK(core.reconnectCount() == 5u);
+}
+
+void test_hal_sim_auto_link_cycle() {
+  WifiHalSim hal;
+  FakeCredStore creds;
+  WifiLinkCore core(hal, creds);
+  CHECK(core.init());
+  hal.setAssociated(true);
+  hal.setPeerAvailable(true);
+  hal.setAutoLink(3u, 2u);  // 每 3 拍斷線、斷線後 2 拍自動重連
+  core.service(0u);
+  CHECK(core.linkUp());
+  hal.advance();
+  hal.advance();
+  hal.advance();
+  core.service(30u);
+  CHECK(!core.linkUp());
+  hal.advance();
+  hal.advance();
+  core.service(50u);
+  CHECK(core.linkUp());
+}
+
 }  // namespace
 
 int WifiDriverLegacyMain() {
@@ -342,6 +520,11 @@ int WifiDriverLegacyMain() {
       {"clamp", test_clamp},
       {"softap_loopback", test_softap_loopback},
       {"learn_peer_from_rx", test_learn_peer_from_rx},
+      {"uplink_512b_no_truncation", test_uplink_512b_no_truncation},
+      {"static_ip_and_dhcp_config", test_static_ip_and_dhcp_config},
+      {"distinct_node_udp_ports", test_distinct_node_udp_ports},
+      {"nonblocking_reconnect_backoff", test_nonblocking_reconnect_backoff},
+      {"hal_sim_auto_link_cycle", test_hal_sim_auto_link_cycle},
   };
   for (const T& t : tests) {
     const int before = g_fail;

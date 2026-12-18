@@ -3,19 +3,21 @@
 // \author 無線組（Viktor）
 // \brief  WiFi 傳輸層核心：把 RfDriverCore 的 IRfBus（整幀寫／位元組讀）接到 UDP。
 //
-//   定位：LoRa（RfDriver，0x8400）的「WiFi 近距離備用傳輸」。主線 MCU 為初代
-//   ESP32（ESP32 DevKit U1，內建 2.4 GHz WiFi）；備用 MCU STM32WB55CGU6 沒有
-//   WiFi，型號 UNSUPPORTED 時 init 失敗。上層（Framer／ComQueue／既有上行鑑權）
-//   完全不變：
-//     ComQueue → Framer 幀 → RfDriverCore（同一份，不改）→ WifiLinkCore（本檔）
+//   100 m 任務主鏈（2026-12-18 決定）：地面站當 WiFi AP（預設 192.168.4.1），
+//   箭上與相機 ESP32 當 STA（固定靜態 IP、各自送往地面不同 UDP 埠）。
+//   備用 MCU STM32WB55CGU6 沒有 WiFi，型號 UNSUPPORTED 時 init 失敗。
+//   上層（Framer／ComQueue／既有上行路徑）維持不變：
+//     ComQueue → Framer 幀 → RfDriverCore（共用）→ WifiLinkCore（本檔）
 //       → IWifiHal → 平台 WiFi 堆疊（ESP-IDF esp_wifi + lwIP UDP）
 //
-//   承載：一個 UDP 資料報恰好一幀，不加私有切片頭（幀上限對齊 RfDriverCore
-//   的 512 B；正式 Framer 幀 ≤255 B）。超長資料報整包丟、計數，不交半幀。
+//   承載：一個 UDP 資料報恰好一幀，不加私有切片頭（幀上限 512 B；正式 Framer
+//   幀 ≤255 B）。超長資料報整包丟、計數，不交半幀。
 //
-//   掉線處理（對齊下行契約：不重傳、丟了就計數、永不阻塞）：
+//   掉線與重連（下行不重傳、丟了計數、永不阻塞控制迴圈）：
 //     - 沒有關聯／沒有對端 → writeFrame 回 0，RfDriverCore 記 TX_FAIL，
 //       本層另記 noLinkDrops。不阻塞、不排隊等重連。
+//     - STA 斷線由 WifiReconnectLogic 依指數退避呼叫 IWifiHal::requestReconnect()
+//       （非阻塞，交由事件回呼／獨立重連任務處理）。
 //     - HAL／socket 暫時無法送出 → 本幀留在 pending，下一拍 service() 再試；
 //       未送完前新幀回 0（忙，丟，計 busyDrops）。外殼 popFrame 先看 txPending()。
 //     - 關聯中斷 → 送到一半的幀丟掉並通知 Core（takeTxAborted）；不跨關聯拼接。
@@ -23,7 +25,7 @@
 //       RfDriverCore 因此進 FAULT。
 //
 //   安全：SSID／密碼只從 IWifiCredStore（NVS／外部設定或測試假值）載入；
-//   本層不實作、不繞過上行鑑權。密碼不寫進日誌。
+//   密碼不寫進日誌、事件或遙測。
 //
 //   純 C++14，不 include 任何平台 HAL，不 sleep、不讀系統時間；主機可測。
 // ======================================================================
@@ -35,6 +37,7 @@
 #include "Components/Wireless/RfDriver/RfDriverCore.hpp"
 #include "Components/Wireless/WifiDriver/IWifiHal.hpp"
 #include "Components/Wireless/WifiDriver/WifiCredStore.hpp"
+#include "Components/Wireless/WifiDriver/WifiReconnectLogic.hpp"
 
 namespace Components {
 
@@ -55,6 +58,8 @@ class WifiLinkCore final : public IRfBus, public IRfTxDoneSource {
 
   void configure(const WifiRadioConfig& cfg) { m_cfg = clampWifiConfig(cfg); }
   const WifiRadioConfig& config() const { return m_cfg; }
+  void configureReconnect(const WifiReconnectConfig& cfg) { m_reconnect.configure(cfg); }
+  const WifiReconnectLogic& reconnectLogic() const { return m_reconnect; }
 
   // ---- IRfBus（RfDriverCore 呼叫）
   bool init() override;
@@ -70,7 +75,10 @@ class WifiLinkCore final : public IRfBus, public IRfTxDoneSource {
   bool usesLoraAirtime() const override { return false; }
 
   //! 每拍呼叫一次（外殼在 RfDriverCore.tick 之前）：追蹤關聯變化、續送、收包。
+  //! 不傳時間版本（相容舊呼叫端）：不驅動退避計時器。
   void service();
+  //! 傳入單調毫秒時間版本：STA 未關聯時依指數退避發起非阻塞重連。
+  void service(uint64_t now_ms);
 
   // ---- 遙測
   bool linkUp() const { return m_linkUp; }
@@ -79,6 +87,7 @@ class WifiLinkCore final : public IRfBus, public IRfTxDoneSource {
   int8_t rssi() { return m_hal.rssi_dBm(); }
   uint32_t linkUpCount() const { return m_linkUpCount; }
   uint32_t linkDownCount() const { return m_linkDownCount; }
+  uint32_t reconnectCount() const { return m_reconnect.reconnectCount(); }
   uint32_t noLinkDrops() const { return m_noLinkDrops; }
   uint32_t busyDrops() const { return m_busyDrops; }
   uint32_t txAbortedOnLinkLoss() const { return m_txAbortedOnLinkLoss; }
@@ -93,6 +102,7 @@ class WifiLinkCore final : public IRfBus, public IRfTxDoneSource {
   static int8_t clampTxPower(int8_t dBm);
 
  private:
+  void serviceImpl(bool withTime, uint64_t now_ms);
   void flushTx();
   void pollRx();
   void onLinkChange(bool up);
@@ -102,6 +112,7 @@ class WifiLinkCore final : public IRfBus, public IRfTxDoneSource {
   IWifiHal& m_hal;
   IWifiCredStore& m_creds;
   WifiRadioConfig m_cfg{};
+  WifiReconnectLogic m_reconnect{};
   bool m_started = false;
   bool m_linkUp = false;
 

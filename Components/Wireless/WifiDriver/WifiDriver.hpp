@@ -1,10 +1,10 @@
 // ======================================================================
 // \title  WifiDriver.hpp
 // \author 無線組（Viktor）
-// \brief  WiFi 近距離備用傳輸 F´ 外殼（LoRa RfDriver 的備用；主飛行鏈仍為 LoRa）。
+// \brief  WiFi 傳輸驅動 F´ 外殼（100 m 任務主鏈，Base ID 0x8900）。
 //
-//   邏輯全在 Core：RfDriverCore（握手／TX 逾時／FAULT，與 LoRa 同一份）
-//   ＋WifiLinkCore（UDP 一幀一包／掉線）。本檔只搬資料。
+//   邏輯全在 Core：RfDriverCore（握手／TX 逾時／FAULT，與 LoRa 共用）
+//   ＋WifiLinkCore（UDP 一幀一包／掉線／非阻塞重連退避）。本檔只搬資料。
 //
 //   HAL：拓樸在 start 前呼叫 setHal() 接平台實作（ESP-IDF esp_wifi＋lwIP UDP）；
 //   沒接時用內建的「空 HAL」（stackStart 回 false）→ INIT 失敗 → FAULT。
@@ -49,6 +49,7 @@ class WifiDriver final : public WifiDriverComponentBase, private IRfSink, privat
     bool send(const uint8_t* d, uint32_t n) override { return target != nullptr && target->send(d, n); }
     int32_t pollRecv(uint8_t* d, uint32_t n) override { return (target != nullptr) ? target->pollRecv(d, n) : 0; }
     int8_t rssi_dBm() override { return (target != nullptr) ? target->rssi_dBm() : 0; }
+    bool requestReconnect() override { return target != nullptr && target->requestReconnect(); }
   };
 
   class CredRef final : public IWifiCredStore {
@@ -99,7 +100,8 @@ class WifiDriver final : public WifiDriverComponentBase, private IRfSink, privat
   U32 m_txCount;
   U32 m_queueDrops;
 
-  U8 m_rxBuf[256];
+  //! 上行暫存對齊驅動幀上限 512 B（kWifiMaxFrame）
+  U8 m_rxBuf[kWifiMaxFrame];
 };
 
 }  // namespace Components

@@ -2,7 +2,7 @@
 
 - 負責：無線組（子Bot1）
 - Base ID：`0x8200`
-- 範圍：P0..P4 下行優先佇列；`buffOut → framer`；`comStatusIn ← rfDriver`
+- 範圍：P0..P4 下行優先佇列；`buffOut → framer`；`comStatusIn ← linkDriver`（與載體無關，WiFi／LoRa／BLE 通用）
 - **passive**＋**guarded** `comIn[5]`（多 rate group 入列，元件 mutex）；`run`＝sync，僅 Core 0 rg100Hz
 - 每 `run` 最多 `maxPktsPerRun`（預設 4，≥1）幀；不一次排空
 - Viktor：若 rg 預算爆掉再改 active
@@ -125,4 +125,4 @@ tier1 內原本「事件類跨 P0～P2 全部先送」，P0 一旦被事件灌�
   - 偏移 36..39：U32 `tier1Sent`
   - 偏移 40..43：U32 `tier2Sent`
   - 偏移 44..47：U32 `coalesceTotal`
-- 地面看缺口的前提：seq 一律在入列前由來源編（TlmSend 每個 apid 一個計數），ComQueue 丟的幀就會在地面留下缺口；不要在 ComQueue、Framer 或 RfDriver 內重新編 seq。
+- 地面看缺口的前提：seq 一律在入列前由來源編（TlmSend 每個 apid 一個計數），ComQueue 丟的幀就會在地面留下缺口；不要在 ComQueue、Framer 或鏈路驅動內重新編 seq。

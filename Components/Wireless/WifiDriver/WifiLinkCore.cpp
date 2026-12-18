@@ -1,4 +1,4 @@
-// WifiLinkCore：UDP 一幀一包＋掉線處理。行為說明見 WifiLinkCore.hpp 檔頭。
+// WifiLinkCore：UDP 一幀一包＋掉線處理＋非阻塞重連退避。行為說明見 WifiLinkCore.hpp 檔頭。
 #include "Components/Wireless/WifiDriver/WifiLinkCore.hpp"
 
 #include <cstring>
@@ -58,6 +58,7 @@ bool WifiLinkCore::init() {
   m_rxFifoCount = 0;
   m_linkUp = false;
   m_started = false;
+  m_reconnect.onConnected();
   m_cfg = clampWifiConfig(m_cfg);
   // 備用 MCU（或明確標 UNSUPPORTED）沒有 WiFi：不啟動堆疊
   if (m_cfg.hwModel != WifiHwKind::ESP32_INTERNAL_WIFI) {
@@ -79,6 +80,7 @@ void WifiLinkCore::onLinkChange(bool up) {
   m_linkUp = up;
   if (up) {
     ++m_linkUpCount;
+    m_reconnect.onConnected();
     return;
   }
   ++m_linkDownCount;
@@ -92,7 +94,11 @@ void WifiLinkCore::onLinkChange(bool up) {
   m_rxFifoCount = 0;
 }
 
-void WifiLinkCore::service() {
+void WifiLinkCore::service() { serviceImpl(false, 0u); }
+
+void WifiLinkCore::service(uint64_t now_ms) { serviceImpl(true, now_ms); }
+
+void WifiLinkCore::serviceImpl(bool withTime, uint64_t now_ms) {
   if (!m_started) return;
   onLinkChange(m_hal.linkUp());
   // 尚未關聯時仍要輪詢：learnPeerFromRx 可能在此學會對端並把鏈路拉起來。
@@ -111,7 +117,17 @@ void WifiLinkCore::service() {
         ++m_rxFrames;
       }
     }
-    if (!m_linkUp) return;
+    if (!m_linkUp) {
+      if (withTime && m_cfg.mode == WifiHalMode::STA) {
+        m_reconnect.onDisconnected(now_ms);
+        if (m_reconnect.shouldAttempt(now_ms)) {
+          (void)m_hal.requestReconnect();
+          m_reconnect.recordAttempt(now_ms);
+          onLinkChange(m_hal.linkUp());
+        }
+      }
+      if (!m_linkUp) return;
+    }
   }
   flushTx();
   pollRx();

@@ -1,7 +1,7 @@
 // ======================================================================
 // \title  WifiHalSim.hpp
 // \author 無線組（Viktor）
-// \brief  WiFi HAL 模擬器（對齊 BleHalSim）：主機測試與之後 SIL 用。
+// \brief  IWifiHal 的模擬後端（供主機測試與 SIL 使用；不讀 truth／飛行狀態）。
 // ======================================================================
 #ifndef WIRELESS_WIFIHALSIM_HPP
 #define WIRELESS_WIFIHALSIM_HPP
@@ -25,8 +25,9 @@ class WifiHalSim final : public IWifiHal {
   bool send(const uint8_t* data, uint32_t len) override;
   int32_t pollRecv(uint8_t* data, uint32_t maxLen) override;
   int8_t rssi_dBm() override;
+  bool requestReconnect() override;
 
-  //! 每拍呼叫：把本拍可送槽數恢復為 simTxSlotsPerTick
+  //! 每拍呼叫：把本拍可送槽數恢復為 simTxSlotsPerTick，並推進自動斷線／重連計數
   void advance();
 
   void setStackStartOk(bool ok) { m_stackStartOk = ok; }
@@ -38,6 +39,12 @@ class WifiHalSim final : public IWifiHal {
     m_sendSlotsPerTick = slots;
     m_sendSlots = slots;
   }
+  void setAutoLink(uint32_t dropEveryTicks, uint32_t reconnectAfterTicks) {
+    m_dropEveryTicks = dropEveryTicks;
+    m_reconnectAfterTicks = reconnectAfterTicks;
+    m_linkTickCounter = 0u;
+  }
+  void setAutoReconnectOnRequest(bool en) { m_autoReconnectOnRequest = en; }
   void setLoopback(bool loop) { m_loopback = loop; }
   void setRssi(int8_t rssi) { m_rssi = rssi; }
   void injectRx(const uint8_t* data, uint32_t len);
@@ -47,6 +54,7 @@ class WifiHalSim final : public IWifiHal {
   uint32_t lastSentLen() const { return static_cast<uint32_t>(m_lastSent.size()); }
   const uint8_t* lastSent() const { return m_lastSent.empty() ? nullptr : m_lastSent.data(); }
   bool learnedPeer() const { return m_learnedPeer; }
+  uint32_t reconnectRequests() const { return m_reconnectRequests; }
 
  private:
   WifiRadioConfig m_cfg{};
@@ -58,10 +66,15 @@ class WifiHalSim final : public IWifiHal {
   bool m_peerAvailable = false;
   bool m_loopback = false;
   bool m_learnedPeer = false;
+  bool m_autoReconnectOnRequest = false;
   int m_sendSlotsPerTick = 4;
   int m_sendSlots = 4;
   int8_t m_rssi = -50;
   uint32_t m_sentCount = 0;
+  uint32_t m_reconnectRequests = 0;
+  uint32_t m_dropEveryTicks = 0;
+  uint32_t m_reconnectAfterTicks = 0;
+  uint32_t m_linkTickCounter = 0;
   std::vector<uint8_t> m_lastSent;
   std::deque<std::vector<uint8_t>> m_rxQueue;
 };

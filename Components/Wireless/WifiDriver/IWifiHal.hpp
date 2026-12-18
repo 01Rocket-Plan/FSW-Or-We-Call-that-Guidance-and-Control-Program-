@@ -5,7 +5,8 @@
 //
 //   WifiLinkCore 不得 #include 任何 ESP-IDF 或平台 HAL 頭檔；本介面是唯一
 //   平台邊界。真機由平台以 esp_wifi + lwIP UDP 實作；測試用 WifiHalSim。
-//   堆疊回呼只入列，在 run／service 時輪詢。
+//   堆疊事件回呼（如 WIFI_EVENT_STA_DISCONNECTED）只設旗標或通知獨立重連任務，
+//   絕不可在控制迴圈或 run() 內阻塞等待連線。
 // ======================================================================
 #ifndef WIRELESS_IWIFIHAL_HPP
 #define WIRELESS_IWIFIHAL_HPP
@@ -29,10 +30,14 @@ struct WifiRadioConfig {
   WifiHalMode mode = WifiHalMode::STA;
   uint8_t channel = 0;       //!< 0＝交給堆疊／AP；SoftAP 強制 1–13
   int8_t txPower_dBm = 20;   //!< 由 clampWifiConfig 夾到 8–20；HAL 可視板級再夾
-  uint16_t localPort = 4242;
-  uint32_t peerIp = 0;       //!< 網路位元序：31–24＝第一段，例如 127.0.0.1＝0x7F000001
-  uint16_t peerPort = 4242;
+  uint16_t localPort = 4211;
+  uint32_t peerIp = 0;       //!< 網路位元序：31–24＝第一段，例如 192.168.4.1＝0xC0A80401
+  uint16_t peerPort = 4211;
   bool learnPeerFromRx = false;
+  //! STA 固定靜態 IPv4（網路位元序；0＝沿用 DHCP）。地面 AP 預設 192.168.4.1。
+  uint32_t staticIp = 0;
+  uint32_t subnetMask = 0;   //!< 例如 255.255.255.0＝0xFFFFFF00（staticIp==0 時忽略）
+  uint32_t gatewayIp = 0;    //!< 例如 192.168.4.1＝0xC0A80401（staticIp==0 時忽略）
   char ssid[33] = {0};
   char password[65] = {0};
 };
@@ -42,7 +47,7 @@ class IWifiHal {
  public:
   virtual ~IWifiHal() = default;
 
-  //! 依設定啟動 STA 或 SoftAP，建立 UDP socket。失敗回 false。
+  //! 依設定啟動 STA 或 SoftAP（含靜態 IP 或 DHCP）並建立 UDP socket。失敗回 false。
   virtual bool stackStart(const WifiRadioConfig& cfg) = 0;
   //! 協定堆疊是否仍在運作（不是「已關聯」）
   virtual bool stackAlive() = 0;
@@ -50,7 +55,7 @@ class IWifiHal {
   virtual bool selftest() = 0;
   //! 鏈路是否可用：STA 已關聯且有對端；SoftAP 至少一個客戶端且有對端
   virtual bool linkUp() = 0;
-  //! 對目前對端送一個資料報。緩衝滿或未就緒回 false（本資料尚未送出）。
+  //! 對目前對端送一個 UDP 資料報。緩衝滿或未就緒回 false（本資料尚未送出）。
   virtual bool send(const uint8_t* data, uint32_t len) = 0;
   //! 非阻塞取一個資料報。沒有回 0。
   //! 若資料報比 maxLen 長：消耗掉該包、不越界寫入，並回傳實際長度（＞maxLen），
@@ -58,6 +63,9 @@ class IWifiHal {
   virtual int32_t pollRecv(uint8_t* data, uint32_t maxLen) = 0;
   //! 可選：RSSI（dBm）。沒有就回 0。
   virtual int8_t rssi_dBm() { return 0; }
+  //! 可選：發起一次非阻塞 STA 重連（例如送給獨立重連任務或呼叫非阻塞 esp_wifi_connect()）。
+  //! 絕不可在呼叫內阻塞等待連線完成。
+  virtual bool requestReconnect() { return false; }
 };
 
 }  // namespace Components

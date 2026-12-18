@@ -215,7 +215,8 @@ void RfDriverCore::stepTx(double now_s) {
 }
 
 void RfDriverCore::stepRx() {
-  uint8_t buf[256];
+  // 對齊 m_frameBuf（512 B），讓 WiFi 等載體 256..512 B 上行資料報不被截斷；LoRa 幀仍 ≤255 B
+  uint8_t buf[512];
   const int32_t n = m_bus.readBytes(buf, sizeof(buf));
   if (n > 0) m_sink.onUplink(buf, static_cast<uint32_t>(n));
 }

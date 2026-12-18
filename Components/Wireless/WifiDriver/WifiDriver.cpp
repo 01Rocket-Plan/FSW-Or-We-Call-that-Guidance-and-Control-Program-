@@ -1,6 +1,6 @@
 // ======================================================================
 // \title  WifiDriver.cpp
-// \brief  WiFi 近距離備用傳輸 F´ 外殼：每拍 WifiLinkCore.service() → RfDriverCore.tick()。
+// \brief  WiFi 傳輸驅動 F´ 外殼：每拍 WifiLinkCore.service(now_ms) → RfDriverCore.tick(now)。
 // ======================================================================
 #include "Components/Wireless/WifiDriver/WifiDriver.hpp"
 
@@ -30,7 +30,7 @@ WifiDriver::WifiDriver(const char* compName)
       m_txCount(0),
       m_queueDrops(0),
       m_rxBuf{} {
-  // WiFi 不用 LoRa 空中時間：UDP 送出成功才算送完（Issue #60 的非 LoRa 路徑）
+  // WiFi 不用 LoRa 空中時間：UDP 送出成功才算送完
   m_core.setTxDoneSource(&m_link);
 }
 
@@ -63,7 +63,15 @@ void WifiDriver::loadParams() {
   c.peerIp = this->paramGet_peerIp(v);
   c.peerPort = this->paramGet_peerPort(v);
   c.learnPeerFromRx = this->paramGet_learnPeerFromRx(v);
+  c.staticIp = this->paramGet_staticIp(v);
+  c.subnetMask = this->paramGet_subnetMask(v);
+  c.gatewayIp = this->paramGet_gatewayIp(v);
   m_link.configure(c);
+
+  WifiReconnectConfig rc;
+  rc.initialBackoff_ms = this->paramGet_reconnectInitMs(v);
+  rc.maxBackoff_ms = this->paramGet_reconnectMaxMs(v);
+  m_link.configureReconnect(rc);
 
   RfParams p;
   p.power_dBm = static_cast<int32_t>(m_link.config().txPower_dBm);
@@ -78,6 +86,7 @@ void WifiDriver::loadParams() {
 
 void WifiDriver::run_handler(FwIndexType, U32) {
   const F64 now = nowSeconds();
+  const uint64_t now_ms = (now > 0.0) ? static_cast<uint64_t>(now * 1000.0) : 0u;
   if (!m_started) {
     if (!m_paramsLoaded) {
       loadParams();  // prmDb 沒接（SIL）→ 用 FPP 預設值
@@ -90,7 +99,7 @@ void WifiDriver::run_handler(FwIndexType, U32) {
     m_started = true;
     m_core.start();
   }
-  m_link.service();
+  m_link.service(now_ms);
   const bool up = m_link.linkUp();
   if (up != m_lastLinkUp) {
     m_lastLinkUp = up;
@@ -221,6 +230,7 @@ void WifiDriver::writeTlm() {
   this->tlmWrite_RxOverflowDrops(m_link.rxOverflowDrops());
   this->tlmWrite_Channel(m_link.channel());
   this->tlmWrite_Rssi_dBm(m_link.rssi());
+  this->tlmWrite_ReconnectCount(m_link.reconnectCount());
 }
 
 }  // namespace Components
