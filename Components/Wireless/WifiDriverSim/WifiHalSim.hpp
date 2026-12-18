@@ -45,6 +45,7 @@ class WifiHalSim final : public IWifiHal {
     m_linkTickCounter = 0u;
   }
   void setAutoReconnectOnRequest(bool en) { m_autoReconnectOnRequest = en; }
+  void setReconnectOk(bool ok) { m_reconnectOk = ok; }
   void setLoopback(bool loop) { m_loopback = loop; }
   void setRssi(int8_t rssi) { m_rssi = rssi; }
   void injectRx(const uint8_t* data, uint32_t len);
@@ -67,6 +68,7 @@ class WifiHalSim final : public IWifiHal {
   bool m_loopback = false;
   bool m_learnedPeer = false;
   bool m_autoReconnectOnRequest = false;
+  bool m_reconnectOk = true;
   int m_sendSlotsPerTick = 4;
   int m_sendSlots = 4;
   int8_t m_rssi = -50;

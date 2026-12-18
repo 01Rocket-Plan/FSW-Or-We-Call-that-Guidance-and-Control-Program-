@@ -6,6 +6,7 @@
 //   本介面只負責提供 SSID 與密碼緩衝。真機由平台從 NVS 或外部設定實作；
 //   測試在測試檔裡提供明顯假值。
 //   本頭檔不含任何 SSID 或密碼字串。密碼不得出現在日誌、事件或遙測。
+//   安全策略：不支援無密碼 Open WiFi（空密碼會被 WifiLinkCore 拒絕並進入 FAULT）。
 // ======================================================================
 #ifndef WIRELESS_WIFICREDSTORE_HPP
 #define WIRELESS_WIFICREDSTORE_HPP

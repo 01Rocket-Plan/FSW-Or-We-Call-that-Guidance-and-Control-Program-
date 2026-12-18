@@ -48,7 +48,7 @@ module Components {
     param txPower_dBm: I32 default 20
     @ 本機 UDP 埠（暫定預設 4211＝DsMcu；UsMcu 4212、ESP32-CAM 4213，可改）
     param localPort: U16 default 4211
-    @ 對端（地面 AP）IPv4，網路位元序 U32（預設 192.168.4.1＝0xC0A80401，暫定可改）
+    @ 對端（地面 AP）IPv4，主機整數大端四段 (a<<24)|(b<<16)|(c<<8)|d（預設 192.168.4.1＝0xC0A80401，暫定可改）
     param peerIp: U32 default 0xC0A80401
     @ 對端（地面）UDP 埠（暫定預設 4211＝DsMcu；地面以埠區分來源節點，可改）
     param peerPort: U16 default 4211
@@ -67,7 +67,7 @@ module Components {
     param faultRetry_s: F64 default 5.0
 
     @ ---- STA 固定靜態 IP 與非阻塞重連參數（加在最後以維持既有參數 ID）----
-    @ STA 靜態 IPv4（網路位元序；0＝沿用 DHCP；暫定預設 192.168.4.11＝0xC0A8040B）
+    @ STA 靜態 IPv4，格式 (a<<24)|(b<<16)|(c<<8)|d（0＝沿用 DHCP；暫定預設 192.168.4.11＝0xC0A8040B）
     param staticIp: U32 default 0xC0A8040B
     @ STA 子網路遮罩（預設 255.255.255.0＝0xFFFFFF00）
     param subnetMask: U32 default 0xFFFFFF00

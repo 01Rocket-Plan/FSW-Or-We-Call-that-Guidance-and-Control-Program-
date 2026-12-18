@@ -29,7 +29,7 @@ bool WifiHalSim::selftest() { return m_started && m_selftestOk; }
 bool WifiHalSim::linkUp() { return m_started && m_associated && m_peerAvailable; }
 
 bool WifiHalSim::requestReconnect() {
-  if (!m_started || !m_stackAlive) return false;
+  if (!m_started || !m_stackAlive || !m_reconnectOk) return false;
   ++m_reconnectRequests;
   if (m_autoReconnectOnRequest) {
     m_associated = true;

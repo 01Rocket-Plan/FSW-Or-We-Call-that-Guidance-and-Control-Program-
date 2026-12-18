@@ -44,7 +44,10 @@ class Sink final : public IRfSink {
  public:
   void onStateChange(DrvState, DrvState to) override { states.push_back(to); }
   void onEvent(RfEvent ev, uint32_t) override { events.push_back(ev); }
-  void onUplink(const uint8_t* d, uint32_t n) override { uplink.insert(uplink.end(), d, d + n); }
+  void onUplink(const uint8_t* d, uint32_t n) override {
+    uplink.insert(uplink.end(), d, d + n);
+    uplinkFrames.emplace_back(d, d + n);
+  }
   void onComStatus(bool r) override { comReady = r; }
   bool has(RfEvent e) const {
     for (RfEvent x : events)
@@ -54,6 +57,7 @@ class Sink final : public IRfSink {
   std::vector<DrvState> states;
   std::vector<RfEvent> events;
   std::vector<uint8_t> uplink;
+  std::vector<std::vector<uint8_t>> uplinkFrames;
   bool comReady = false;
 };
 
@@ -404,11 +408,13 @@ void test_distinct_node_udp_ports() {
   for (int i = 0; i < 3; ++i) {
     WifiRadioConfig c;
     c.staticIp = ips[i];
+    c.subnetMask = 0xFFFFFF00u;
+    c.gatewayIp = 0xC0A80401u;
     c.peerIp = 0xC0A80401u;
     c.localPort = ports[i];
     c.peerPort = ports[i];
     WifiLinkCore core(hals[i], creds);
-    core.configure(c);
+    CHECK(core.configure(c));
     CHECK(core.init());
     CHECK(hals[i].lastConfig().staticIp == ips[i]);
     CHECK(hals[i].lastConfig().peerPort == ports[i]);
@@ -500,6 +506,185 @@ void test_hal_sim_auto_link_cycle() {
   CHECK(core.linkUp());
 }
 
+
+void test_rx_datagram_boundary_and_ring_overflow() {
+  // 紅隊測試 1：連灌 3 包小資料報，stepRx() → onUplink() 必須逐包交付，不可黏包
+  {
+    Rig r;
+    r.hal.setAssociated(true);
+    r.hal.setPeerAvailable(true);
+    r.drv.start();
+    r.step(3);
+    CHECK(r.drv.state() == DrvState::READY);
+
+    const std::vector<uint8_t> d1 = {0x11u, 0x22u, 0x33u};
+    const std::vector<uint8_t> d2 = {0xAAu, 0xBBu, 0xCCu, 0xDDu, 0xEEu};
+    const std::vector<uint8_t> d3 = {0x42u};
+    r.sink.uplink.clear();
+    r.sink.uplinkFrames.clear();
+    r.hal.injectRx(d1.data(), static_cast<uint32_t>(d1.size()));
+    r.hal.injectRx(d2.data(), static_cast<uint32_t>(d2.size()));
+    r.hal.injectRx(d3.data(), static_cast<uint32_t>(d3.size()));
+
+    // 第 1 拍：pollRx 把 3 包各自進 3 個槽，stepRx 只能彈出第 1 包 d1
+    r.step(1);
+    CHECK(r.sink.uplinkFrames.size() == 1u);
+    CHECK(r.sink.uplinkFrames[0] == d1);
+
+    // 第 2 拍：彈出第 2 包 d2
+    r.step(1);
+    CHECK(r.sink.uplinkFrames.size() == 2u);
+    CHECK(r.sink.uplinkFrames[1] == d2);
+
+    // 第 3 拍：彈出第 3 包 d3
+    r.step(1);
+    CHECK(r.sink.uplinkFrames.size() == 3u);
+    CHECK(r.sink.uplinkFrames[2] == d3);
+
+    // 第 4 拍：槽空，無多餘資料
+    r.step(1);
+    CHECK(r.sink.uplinkFrames.size() == 3u);
+  }
+
+  // 紅隊測試 2：RX 槽環溢位（灌入 kRxSlotCount + 2 包）→ 超出部分整包丟棄並計數，前面排隊的完整無損
+  {
+    WifiHalSim hal;
+    FakeCredStore creds;
+    WifiLinkCore core(hal, creds);
+    CHECK(core.init());
+    hal.setAssociated(true);
+    hal.setPeerAvailable(true);
+    core.service();
+
+    const uint32_t total = WifiLinkCore::kRxSlotCount + 2u;
+    std::vector<std::vector<uint8_t>> sent;
+    for (uint32_t i = 0; i < total; ++i) {
+      std::vector<uint8_t> pkt = pattern(10u + i, static_cast<uint8_t>(i + 1u));
+      sent.push_back(pkt);
+      hal.injectRx(pkt.data(), static_cast<uint32_t>(pkt.size()));
+    }
+    core.service();
+    CHECK(core.rxQueuedFrames() == WifiLinkCore::kRxSlotCount);
+    CHECK(core.rxOverflowDrops() == 2u);
+
+    uint8_t out[kWifiMaxFrame];
+    for (uint32_t i = 0; i < WifiLinkCore::kRxSlotCount; ++i) {
+      const int32_t n = core.readBytes(out, sizeof(out));
+      CHECK(n == static_cast<int32_t>(sent[i].size()));
+      CHECK(std::memcmp(out, sent[i].data(), sent[i].size()) == 0);
+    }
+    CHECK(core.readBytes(out, sizeof(out)) == 0);
+
+    // 呼叫端緩衝小於該包長度：安全丟棄該包並計數，不破壞下一包
+    const std::vector<uint8_t> big = pattern(40u, 5u);
+    const std::vector<uint8_t> small = pattern(8u, 9u);
+    hal.injectRx(big.data(), static_cast<uint32_t>(big.size()));
+    hal.injectRx(small.data(), static_cast<uint32_t>(small.size()));
+    core.service();
+    const uint32_t dropsBefore = core.rxOverflowDrops();
+    uint8_t tinyBuf[16];
+    CHECK(core.readBytes(tinyBuf, sizeof(tinyBuf)) == 0);
+    CHECK(core.rxOverflowDrops() == dropsBefore + 1u);
+    const int32_t nSmall = core.readBytes(tinyBuf, sizeof(tinyBuf));
+    CHECK(nSmall == static_cast<int32_t>(small.size()));
+    CHECK(std::memcmp(tinyBuf, small.data(), small.size()) == 0);
+  }
+}
+
+void test_reconnect_failure_does_not_advance_backoff() {
+  WifiHalSim hal;
+  FakeCredStore creds;
+  WifiLinkCore core(hal, creds);
+  WifiRadioConfig c;
+  c.mode = WifiHalMode::STA;
+  CHECK(core.configure(c));
+
+  WifiReconnectConfig rc;
+  rc.initialBackoff_ms = 500u;
+  rc.maxBackoff_ms = 5000u;
+  core.configureReconnect(rc);
+
+  CHECK(core.init());
+  hal.setPeerAvailable(true);
+  hal.setAssociated(true);
+  core.service(1000u);
+  CHECK(core.linkUp());
+
+  // 斷線且 HAL 的 requestReconnect() 回傳 false：ReconnectCount 不遞增、退避不推進
+  hal.setAssociated(false);
+  hal.setReconnectOk(false);
+  core.service(1100u);  // 排程 1600 ms
+  CHECK(core.reconnectLogic().backoffMs() == 500u);
+
+  core.service(1600u);
+  CHECK(core.reconnectCount() == 0u);
+  CHECK(hal.reconnectRequests() == 0u);
+  CHECK(core.reconnectLogic().backoffMs() == 500u);
+
+  core.service(2500u);
+  CHECK(core.reconnectCount() == 0u);
+  CHECK(core.reconnectLogic().backoffMs() == 500u);
+
+  // HAL 恢復接受重連（回傳 true）：ReconnectCount 遞增為 1、退避推進至 1000 ms
+  hal.setReconnectOk(true);
+  core.service(2600u);
+  CHECK(core.reconnectCount() == 1u);
+  CHECK(hal.reconnectRequests() == 1u);
+  CHECK(core.reconnectLogic().backoffMs() == 1000u);
+}
+
+void test_static_ip_validation() {
+  // 合法案例
+  CHECK(isValidStaticIpConfig(0u, 0u, 0u));                                          // DHCP
+  CHECK(isValidStaticIpConfig(0xC0A8040Bu, 0xFFFFFF00u, 0xC0A80401u));               // 192.168.4.11/24 gw .1
+  CHECK(isValidStaticIpConfig(0xC0A8040Bu, 0xFFFFFF00u, 0u));                        // 合法靜態 IP、不設閘道
+
+  // 不合法案例
+  CHECK(!isValidStaticIpConfig(0xC0A8040Bu, 0u, 0xC0A80401u));                       // 零遮罩
+  CHECK(!isValidStaticIpConfig(0xC0A8040Bu, 0xFF00FF00u, 0xC0A80401u));              // 非連續遮罩
+  CHECK(!isValidStaticIpConfig(0xC0A8040Bu, 0xFFFFFFFFu, 0u));                       // /32
+  CHECK(!isValidStaticIpConfig(0xC0A8040Bu, 0xFFFFFFFEu, 0u));                       // /31
+  CHECK(!isValidStaticIpConfig(0xC0A80400u, 0xFFFFFF00u, 0xC0A80401u));              // 網段位址 .0
+  CHECK(!isValidStaticIpConfig(0xC0A804FFu, 0xFFFFFF00u, 0xC0A80401u));              // 廣播位址 .255
+  CHECK(!isValidStaticIpConfig(0xC0A80401u, 0xFFFFFF00u, 0xC0A80401u));              // staticIp == gatewayIp
+  CHECK(!isValidStaticIpConfig(0xC0A8040Bu, 0xFFFFFF00u, 0xC0A80501u));              // 閘道不同子網
+  CHECK(!isValidStaticIpConfig(0xC0A8040Bu, 0xFFFFFF00u, 0xC0A80400u));              // 閘道為網段位址
+  CHECK(!isValidStaticIpConfig(0xC0A8040Bu, 0xFFFFFF00u, 0xC0A804FFu));              // 閘道為廣播位址
+
+  // configure() 拒絕不合法靜態 IP，且保留原本安全設定
+  WifiHalSim hal;
+  FakeCredStore creds;
+  WifiLinkCore core(hal, creds);
+  WifiRadioConfig good;
+  good.staticIp = 0xC0A8040Bu;
+  good.subnetMask = 0xFFFFFF00u;
+  good.gatewayIp = 0xC0A80401u;
+  CHECK(core.configure(good));
+
+  WifiRadioConfig bad = good;
+  bad.gatewayIp = 0xC0A80501u;  // 跨子網閘道
+  CHECK(!core.configure(bad));
+  CHECK(core.config().staticIp == 0xC0A8040Bu);
+  CHECK(core.config().gatewayIp == 0xC0A80401u);
+
+  // 空密碼（Open WiFi）仍被拒絕
+  class OpenWifiCredStore final : public IWifiCredStore {
+   public:
+    bool getSsid(char* buf, std::size_t maxLen) override {
+      if (buf == nullptr || maxLen < 5u) return false;
+      std::strcpy(buf, "OPEN");
+      return true;
+    }
+    bool getPassword(char* buf, std::size_t maxLen) override {
+      if (buf == nullptr || maxLen == 0u) return false;
+      buf[0] = '\0';
+      return true;
+    }
+  } openCreds;
+  WifiLinkCore openCore(hal, openCreds);
+  CHECK(!openCore.init());
+}
+
 }  // namespace
 
 int WifiDriverLegacyMain() {
@@ -525,6 +710,9 @@ int WifiDriverLegacyMain() {
       {"distinct_node_udp_ports", test_distinct_node_udp_ports},
       {"nonblocking_reconnect_backoff", test_nonblocking_reconnect_backoff},
       {"hal_sim_auto_link_cycle", test_hal_sim_auto_link_cycle},
+      {"rx_datagram_boundary_and_ring_overflow", test_rx_datagram_boundary_and_ring_overflow},
+      {"reconnect_failure_does_not_advance_backoff", test_reconnect_failure_does_not_advance_backoff},
+      {"static_ip_validation", test_static_ip_validation},
   };
   for (const T& t : tests) {
     const int before = g_fail;

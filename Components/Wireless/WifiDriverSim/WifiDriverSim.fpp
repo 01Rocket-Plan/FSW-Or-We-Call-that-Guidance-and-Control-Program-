@@ -35,7 +35,7 @@ module Components {
     @ 模擬：斷線後 N 拍自動重連（0＝不自動重連）
     param simReconnectAfterTicks: U32 default 0
 
-    @ ---- STA 固定靜態 IP、UDP 埠與重連退避（加在最後以維持既有參數 ID）----
+    @ ---- STA 固定靜態 IP（格式 (a<<24)|(b<<16)|(c<<8)|d）、UDP 埠與重連退避（加在最後以維持既有參數 ID）----
     param localPort: U16 default 4211
     param peerIp: U32 default 0xC0A80401
     param peerPort: U16 default 4211

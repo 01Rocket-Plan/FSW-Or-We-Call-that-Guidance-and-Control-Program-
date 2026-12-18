@@ -31,13 +31,16 @@ struct WifiRadioConfig {
   uint8_t channel = 0;       //!< 0＝交給堆疊／AP；SoftAP 強制 1–13
   int8_t txPower_dBm = 20;   //!< 由 clampWifiConfig 夾到 8–20；HAL 可視板級再夾
   uint16_t localPort = 4211;
-  uint32_t peerIp = 0;       //!< 網路位元序：31–24＝第一段，例如 192.168.4.1＝0xC0A80401
+  //! IPv4 位址格式（peerIp／staticIp／subnetMask／gatewayIp 皆同）：
+  //! 主機整數表示的大端序四段 (a<<24)|(b<<16)|(c<<8)|d（位元 31–24＝第一段 a），
+  //! 例如 192.168.4.1＝0xC0A80401、255.255.255.0＝0xFFFFFF00（非小端序記憶體位元組序）。
+  uint32_t peerIp = 0;
   uint16_t peerPort = 4211;
   bool learnPeerFromRx = false;
-  //! STA 固定靜態 IPv4（網路位元序；0＝沿用 DHCP）。地面 AP 預設 192.168.4.1。
+  //! STA 固定靜態 IPv4（0＝沿用 DHCP；非 0 時須搭配合法連續遮罩與同網段閘道）。
   uint32_t staticIp = 0;
   uint32_t subnetMask = 0;   //!< 例如 255.255.255.0＝0xFFFFFF00（staticIp==0 時忽略）
-  uint32_t gatewayIp = 0;    //!< 例如 192.168.4.1＝0xC0A80401（staticIp==0 時忽略）
+  uint32_t gatewayIp = 0;    //!< 例如 192.168.4.1＝0xC0A80401（0＝不設閘道；staticIp==0 時忽略）
   char ssid[33] = {0};
   char password[65] = {0};
 };
