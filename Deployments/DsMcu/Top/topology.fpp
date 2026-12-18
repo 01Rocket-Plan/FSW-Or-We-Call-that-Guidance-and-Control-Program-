@@ -38,6 +38,7 @@ module DsMcu {
     instance comQueue
     instance framer
     instance linkDriver
+    instance uplinkAuth
 
     # ------------------------------------------------------------ 樣板連線
     command connections instance CdhCore.cmdDisp
@@ -149,8 +150,19 @@ module DsMcu {
       framer.framedOut -> linkDriver.dataIn
       linkDriver.comStatusOut -> comQueue.comStatusIn
 
-      # 待接：linkDriver.dataOut → 上行路徑（本 PR 維持未接線）；comQueue.comIn[0] ← P0 事件來源（須另行核准）；
+      # 待接：comQueue.comIn[0] ← P0 事件來源（Issue #87，須另行核准）；
       #       tlmSend 的頻道輸入（tlmIn，合約 §9）；linkDriver.healthOut → 健康監看
+    }
+
+    # ------------------------------------------------------------ 無線上行鏈與中止 ACK 回傳
+    connections WirelessUplink {
+      # 鏈路驅動（LINK_PHY=WIFI|LORA 通用）上行原始幀 → UplinkAuth 解幀＋HMAC＋防重放＋白名單
+      linkDriver.dataOut -> uplinkAuth.dataIn
+      # 即時飛行模式 → UplinkAuth（白名單模式檢查用）
+      flightMode.modeOut[2] -> uplinkAuth.modeIn
+      # 驗證通過之 ACK（type=0x05）→ comQueue.comIn[1]（P1 保證送達 FIFO、先於所有 P1 遙測；
+      # 維持 Issue #87 凍結的 comQueue.comIn[0] 不動，待 #87 核准後可單行改接 P0）
+      uplinkAuth.ackOut -> comQueue.comIn[1]
     }
 
   }

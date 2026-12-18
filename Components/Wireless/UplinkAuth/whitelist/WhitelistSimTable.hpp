@@ -1,4 +1,4 @@
-// Host-only fake table. No real flight thresholds or mission constants.
+// Host-only / SIL table. No real flight thresholds or mission constants.
 #ifndef WIRELESS_UPLINKAUTH_WHITELISTSIMTABLE_HPP
 #define WIRELESS_UPLINKAUTH_WHITELISTSIMTABLE_HPP
 
@@ -11,7 +11,8 @@ class WhitelistSimTable : public IWhitelistTable {
  public:
   static constexpr size_t kMaxEntries = 16;
 
-  // Provisional placeholders — 待 Edward 定 (align with HMAC exemption constant).
+  // Provisional placeholders — 待 Edward 定 (align with OpcodeAuthTable).
+  static constexpr uint16_t kOpcodeAbort = 0x0001;   // Abort; HMAC required, all modes
   static constexpr uint16_t kOpcodeParam = 0x0010;
   static constexpr uint16_t kOpcodeTest = 0x0011;
   static constexpr uint16_t kOpcodeAuthDemo = 0x0012;

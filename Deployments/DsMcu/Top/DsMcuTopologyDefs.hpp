@@ -18,6 +18,8 @@
 
 // NvFlags 的 SIL 後端（instances.fpp 用）
 #include "Components/Power/NvFlags/RamNvStore.hpp"
+// UplinkAuth 的 SIL 後端（instances.fpp 用；ESP32 換 NVS 後端）
+#include "Components/Wireless/UplinkAuth/RamAuthNvStore.hpp"
 
 #include "Deployments/DsMcu/Top/FppConstantsAc.hpp"
 

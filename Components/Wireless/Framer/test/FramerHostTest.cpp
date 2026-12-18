@@ -246,6 +246,79 @@ static int FramerLegacyMain() {
     std::printf("Test9 frameMax 255 boundary OK\n");
   }
 
+  // ---- Test 10: parse() 對稱解幀往返驗證 ----
+  {
+    uint8_t payload[6] = {0x10, 0x20, 0x30, 0x40, 0x50, 0x60};
+    FrameRequest req{};
+    req.type = FrameType::CMD;
+    req.source = FrameSource::GROUND;
+    req.apid = 0x004;
+    req.seq = 0x0000002Au;
+    req.bootCount = 2;
+    req.t_s = 123.75;
+    req.valid = true;
+    req.payload = payload;
+    req.payloadLen = 6;
+    uint8_t out[128];
+    FramerCore core;
+    FrameResult r = core.build(req, out, sizeof(out));
+    assert(r.ok);
+
+    ParsedFrame pf{};
+    assert(FramerCore::parse(out, r.len, pf) == DeframeStatus::OK);
+    assert(pf.type == FrameType::CMD);
+    assert(pf.source == FrameSource::GROUND);
+    assert(pf.apid == 0x004);
+    assert(pf.seq == 0x0000002Au);
+    assert(pf.bootCount == 2);
+    assert(pf.t_s == 123.75);
+    assert(pf.valid);
+    assert(pf.payloadLen == 6);
+    assert(pf.payload != nullptr);
+    assert(std::memcmp(pf.payload, payload, 6) == 0);
+    std::printf("Test10 parse round-trip OK\n");
+  }
+
+  // ---- Test 11: parse() 錯誤幀拒絕（null／過短／同步字／長度／版本／APID／CRC）----
+  {
+    uint8_t payload[4] = {0xAA, 0xBB, 0xCC, 0xDD};
+    FrameRequest req{};
+    req.type = FrameType::ACK;
+    req.source = FrameSource::DS;
+    req.apid = 0x005;
+    req.seq = 7;
+    req.payload = payload;
+    req.payloadLen = 4;
+    uint8_t out[128];
+    FramerCore core;
+    FrameResult r = core.build(req, out, sizeof(out));
+    assert(r.ok);
+
+    ParsedFrame pf{};
+    assert(FramerCore::parse(nullptr, r.len, pf) == DeframeStatus::NULL_INPUT);
+    assert(FramerCore::parse(out, FRAMER_HEADER_BYTES + FRAMER_TRAILER_CRC - 1, pf) == DeframeStatus::TOO_SHORT);
+
+    uint8_t bad[128];
+    std::memcpy(bad, out, r.len);
+    bad[0] ^= 0x01;
+    assert(FramerCore::parse(bad, r.len, pf) == DeframeStatus::BAD_SYNC);
+
+    assert(FramerCore::parse(out, r.len - 1, pf) == DeframeStatus::LEN_MISMATCH);
+
+    std::memcpy(bad, out, r.len);
+    bad[FRAMER_OFF_VER_TYPE] |= 0x20;
+    assert(FramerCore::parse(bad, r.len, pf) == DeframeStatus::BAD_VERSION);
+
+    std::memcpy(bad, out, r.len);
+    bad[FRAMER_OFF_APID] |= 0x08;
+    assert(FramerCore::parse(bad, r.len, pf) == DeframeStatus::BAD_APID);
+
+    std::memcpy(bad, out, r.len);
+    bad[FRAMER_OFF_PAYLOAD + 1] ^= 0xFF;
+    assert(FramerCore::parse(bad, r.len, pf) == DeframeStatus::BAD_CRC);
+    std::printf("Test11 parse negative checks OK\n");
+  }
+
   std::printf("ALL FRAMER TESTS PASSED\n");
   return 0;
 }
