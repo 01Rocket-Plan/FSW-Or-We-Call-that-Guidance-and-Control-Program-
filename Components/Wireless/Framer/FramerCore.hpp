@@ -1,4 +1,4 @@
-// FramerCore：§2 空中幀組幀（大端；CRC-32 涵蓋長度..酬載）
+// FramerCore：§2 空中幀組幀與解幀（大端；CRC-32 涵蓋長度..酬載）
 // 被動、不 sleep、不讀系統時間；時間欄只轉發呼叫端 t_s。
 #ifndef WIRELESS_FRAMERCORE_HPP
 #define WIRELESS_FRAMERCORE_HPP
@@ -40,6 +40,29 @@ struct FrameResult {
   bool ok = false;
 };
 
+enum class DeframeStatus : uint8_t {
+  OK = 0,
+  NULL_INPUT = 1,
+  TOO_SHORT = 2,
+  BAD_SYNC = 3,
+  BAD_VERSION = 4,
+  LEN_MISMATCH = 5,
+  BAD_APID = 6,
+  BAD_CRC = 7,
+};
+
+struct ParsedFrame {
+  FrameType type = FrameType::TLM;
+  FrameSource source = FrameSource::DS;
+  uint16_t apid = 0;
+  uint32_t seq = 0;
+  uint8_t bootCount = 0;
+  double t_s = 0.0;
+  bool valid = false;
+  const uint8_t* payload = nullptr;
+  uint16_t payloadLen = 0;
+};
+
 enum class FramerError : uint8_t {
   NONE = 0,
   PAYLOAD_TOO_LARGE = 1,
@@ -75,6 +98,9 @@ class FramerCore {
   size_t frameMax() const { return m_frameMax; }
   void setEventSink(IFramerEvents* sink) { m_events = sink; }
   FrameResult build(const FrameRequest& req, uint8_t* out, size_t outCap);
+  //! 對稱解幀（零動態配置；out.payload 指向 data 內部）。
+  //! 驗證同步字、版本（0）、精確長度、11-bit APID 與 CRC-32。
+  static DeframeStatus parse(const uint8_t* data, size_t len, ParsedFrame& out);
   static uint32_t crc32(const uint8_t* data, size_t len);
 
  private:

@@ -61,6 +61,18 @@ module DsMcu {
   instance comQueue: Components.ComQueue base id 0x8200
   # 鏈路驅動實例 linkDriver 定義於 link_driver_instance.fpp（由 CMake LINK_PHY 產生，預設 WIFI＝WifiDriverSim 0x8980；可選 LORA＝RfDriverSim 0x8480）
 
+  @ 上行解幀＋HMAC-SHA256＋防重放＋白名單＋冪等中止＋ACK；SIL 用 RAM 後端（無預設金鑰＝fail-closed；ESP32 換 NVS 後端）
+  instance uplinkAuth: Components.UplinkAuth base id 0x8300 \
+  {
+    phase Fpp.ToCpp.Phases.instances """
+    ::UplinkAuth::RamAuthNvStore uplinkAuthStore;
+    Components::UplinkAuth uplinkAuth(FW_OPTIONAL_NAME("uplinkAuth"), uplinkAuthStore);
+    """
+    phase Fpp.ToCpp.Phases.configComponents """
+    DsMcu::uplinkAuth.configure();
+    """
+  }
+
   @ 電源組 NvFlags；SIL 用 RAM 後端（ESP32 換 NVS 後端）
   instance nvFlags: Components.NvFlags base id 0x6100 \
   {

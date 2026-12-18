@@ -70,6 +70,19 @@ WhitelistSimTable::WhitelistSimTable() {
     e.paramMin = -90;
     e.paramMax = 90;
   }
+
+  // Abort (provisional 0x0001 — 待 Edward 定): both vehicles, all modes, MUST require HMAC, 0-byte args.
+  {
+    WhitelistEntry& e = m_entries[4];
+    e.used = true;
+    e.opcode = kOpcodeAbort;
+    e.modeMask = static_cast<uint8_t>(modeBit(ModeClass::PAD) |
+                                     modeBit(ModeClass::AFTER_LIFTOFF));
+    e.vehicleMask = static_cast<uint8_t>(vehicleBit(VehicleRole::DS) | vehicleBit(VehicleRole::US));
+    e.hmacExempt = false;
+    e.expectedArgLen = 0;
+    e.hasParamRange = false;
+  }
 }
 
 const WhitelistEntry* WhitelistSimTable::find(uint16_t opcode) const {

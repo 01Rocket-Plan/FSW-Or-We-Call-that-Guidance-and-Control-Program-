@@ -1,16 +1,19 @@
 # UplinkAuth
 
-- 負責：無線組子Bot2（上行與地面）
-- Base ID：0x8300
-- 狀態：HMAC＋防重放核心（`UplinkAuthCore`）＋白名單查表閘（`whitelist/`）
+- 負責：無線組（上行解幀、認證與地面 ACK 重送）
+- Base ID：`0x8300`（`docs/conventions.md` §5）
+- 狀態：完整 F´ 外殼（`UplinkAuth.fpp`／`.hpp`／`.cpp`）＋解幀／驗證／冪等中止／ACK 管線（`UplinkPipelineCore`）＋HMAC-SHA256／防重放（`UplinkAuthCore`）＋白名單查表（`whitelist/`）
+- DsMcu 接線：
+  - `linkDriver.dataOut -> uplinkAuth.dataIn`（`LINK_PHY=WIFI|LORA` 通用）
+  - `flightMode.modeOut[2] -> uplinkAuth.modeIn`
+  - `uplinkAuth.ackOut -> comQueue.comIn[1]`（`type = 0x05` ACK 走 P1 保證送達 FIFO，先於所有 P1 遙測；不動 Issue #87 凍結的 `comQueue.comIn[0]`）
 - HMAC：**deny-by-default**；豁免表預設僅 US 雲台 opcode（**待 Edward 定**）
-- Abort opcode：具名暫定常數 `kProvisionalAbortOpcode`（**待 Edward 定**），仍要 HMAC
-- HMAC 豁免不是 §8 白名單旁路：雲台 `0x0200` 免簽名，但仍須過白名單＋參數範圍
-- 白名單政策／表內容屬 MCU／FlightMode；`whitelist/` 只做查表與參數範圍強制執行
-- 金鑰只經 NVS／外部設定載入、不入庫（見 `.gitignore` 的 `*.key`）；測試用假 PSK
+- Abort opcode：具名暫定常數 `kProvisionalAbortOpcode = 0x0001`（**待 Edward 定**），仍要 HMAC；首次執行後閂鎖，若 ACK 遺失由地面遞增 `cmdCounter` 重送，箭上冪等處理並回傳 `OK_ALREADY_ABORTED` ACK，同時維持嚴格單調防重放。
+- 暫定 APID：上行 CMD `0x004`、下行 ACK `0x005`（待首席對照遙測字典確認）。
+- 金鑰只經 `IAuthNvStore`（NVS／外部設定）載入、不入庫（見 `.gitignore` 的 `*.key`）；無金鑰時 fail-closed 並發 `MissingPsk` 事件。
 
 ```bash
-./Components/Wireless/UplinkAuth/run_host_tests.sh            # HMAC + anti-replay
-# 白名單閘（whitelist/test/WhitelistHostTest.cpp）在 F´ UT 裡跑：
+./Components/Wireless/UplinkAuth/run_host_tests.sh            # HMAC + anti-replay + pipeline/ACK
+# F´ UT（含白名單與管線 gtest）：
 # tools/verify/fprime_verify.sh --ut Components/Wireless/UplinkAuth
 ```

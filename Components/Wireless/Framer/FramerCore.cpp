@@ -19,11 +19,34 @@ inline void putU64(uint8_t* p, uint64_t v) {
     p[i] = static_cast<uint8_t>((v >> (56 - 8 * i)) & 0xFF);
   }
 }
+inline uint16_t getU16(const uint8_t* p) {
+  return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) |
+                               static_cast<uint16_t>(p[1]));
+}
+inline uint32_t getU32(const uint8_t* p) {
+  return (static_cast<uint32_t>(p[0]) << 24) |
+         (static_cast<uint32_t>(p[1]) << 16) |
+         (static_cast<uint32_t>(p[2]) << 8) |
+         static_cast<uint32_t>(p[3]);
+}
+inline uint64_t getU64(const uint8_t* p) {
+  uint64_t v = 0;
+  for (int i = 0; i < 8; ++i) {
+    v = (v << 8) | static_cast<uint64_t>(p[i]);
+  }
+  return v;
+}
 inline uint64_t f64ToBits(double d) {
   uint64_t u = 0;
   static_assert(sizeof(double) == sizeof(uint64_t), "F64 layout");
   std::memcpy(&u, &d, sizeof(u));
   return u;
+}
+inline double bitsToF64(uint64_t u) {
+  double d = 0.0;
+  static_assert(sizeof(double) == sizeof(uint64_t), "F64 layout");
+  std::memcpy(&d, &u, sizeof(d));
+  return d;
 }
 }  // namespace
 
@@ -87,6 +110,54 @@ FrameResult FramerCore::build(const FrameRequest& req, uint8_t* out, size_t outC
   r.len = total;
   r.ok = true;
   return r;
+}
+
+DeframeStatus FramerCore::parse(const uint8_t* data, size_t len, ParsedFrame& out) {
+  out = ParsedFrame{};
+  if (data == nullptr) {
+    return DeframeStatus::NULL_INPUT;
+  }
+  if (len < FRAMER_HEADER_BYTES + FRAMER_TRAILER_CRC) {
+    return DeframeStatus::TOO_SHORT;
+  }
+  if (getU32(data + FRAMER_OFF_SYNC) != FRAMER_SYNC) {
+    return DeframeStatus::BAD_SYNC;
+  }
+  const uint32_t payloadLen = getU32(data + FRAMER_OFF_LEN);
+  if (payloadLen > 0xFFFFu) {
+    return DeframeStatus::LEN_MISMATCH;
+  }
+  const size_t expectedTotal =
+      FRAMER_HEADER_BYTES + static_cast<size_t>(payloadLen) + FRAMER_TRAILER_CRC;
+  if (expectedTotal != len) {
+    return DeframeStatus::LEN_MISMATCH;
+  }
+  const uint8_t verType = data[FRAMER_OFF_VER_TYPE];
+  if ((verType & 0xE0u) != 0u) {
+    return DeframeStatus::BAD_VERSION;
+  }
+  const uint16_t apid = getU16(data + FRAMER_OFF_APID);
+  if ((apid & 0xF800u) != 0u) {
+    return DeframeStatus::BAD_APID;
+  }
+  const size_t crcStart = FRAMER_OFF_LEN;
+  const size_t crcLen = len - FRAMER_TRAILER_CRC - crcStart;
+  const uint32_t calcCrc = crc32(data + crcStart, crcLen);
+  const uint32_t wireCrc = getU32(data + len - FRAMER_TRAILER_CRC);
+  if (calcCrc != wireCrc) {
+    return DeframeStatus::BAD_CRC;
+  }
+
+  out.type = static_cast<FrameType>(verType & 0x1Fu);
+  out.source = static_cast<FrameSource>(data[FRAMER_OFF_SOURCE]);
+  out.apid = apid;
+  out.seq = getU32(data + FRAMER_OFF_SEQ);
+  out.bootCount = data[FRAMER_OFF_BOOT];
+  out.t_s = bitsToF64(getU64(data + FRAMER_OFF_TS));
+  out.valid = (data[FRAMER_OFF_VALID] != 0u);
+  out.payload = (payloadLen > 0u) ? (data + FRAMER_OFF_PAYLOAD) : nullptr;
+  out.payloadLen = static_cast<uint16_t>(payloadLen);
+  return DeframeStatus::OK;
 }
 
 }  // namespace Components

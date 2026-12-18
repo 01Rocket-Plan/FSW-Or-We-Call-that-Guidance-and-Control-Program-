@@ -17,3 +17,16 @@
 ```
 
 落地形式（F´ GDS 外掛 vs 獨立小工具）與首席確認；不挡箭上 PR。
+
+---
+
+## uplink_abort_client.py（地面端簽章上行＋中止 ACK 重送）
+
+與箭上 `FramerCore`／`UplinkAuthCore`／`UplinkPacketCodec` 逐位元組相容的 UDP 上行客戶端：
+
+- 以注入或本機十六進位金鑰檔（`docs/key-handling.md`，不入庫）計算 HMAC-SHA256 並組 `type = 0x04` 空中幀。
+- 每次重送遞增單調 `cmdCounter`，維持箭上防重放安全；收到匹配的 `type = 0x05` ACK（`OK` 或冪等重送後的 `OK_ALREADY_ABORTED`）即完成，逾時達 `max_attempts` 則回報失敗。
+
+```bash
+python3 -m pytest -v tools/GDS/test/test_uplink_abort_client.py
+```
