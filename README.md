@@ -1,6 +1,6 @@
 # 01RocketPlan 飛控軟體（F´）
 
-兩級模型火箭（100 m 構型，Ø80×1100 mm）的 F´ 飛控。同一份元件庫、五份部署：DS／US 各一顆 MCU，相機各自獨立板，發射架一塊板（不上箭）。
+兩級模型火箭（100 m 構型，外徑 90 mm、內徑 80 mm、長 1.1 m）的 F´ 飛控。同一份元件庫、五份部署：DS／US 各一顆 MCU，相機各自獨立板，發射架一塊板（不上箭）。
 
 > **⚠️ 交差規則（Edward，2026-11-10）：禁止拿 stub 當最終 PR 結果。** 所有最終 PR 都必須用真 F´（`lib/fprime` v4.4.1）建置通過才能上傳：`tools/verify/fprime_verify.sh`。詳見 [`docs/REAL_FPRIME_VERIFICATION.md`](docs/REAL_FPRIME_VERIFICATION.md)。
 
@@ -8,8 +8,33 @@
 - `RocketTypes/`：共用型別與埠（介面合約 v0.1）
 - `Components/<組>/<元件>/`：各組元件
 - `Deployments/DsMcu`、`Deployments/UsMcu`、`Deployments/DsCam`、`Deployments/UsCam`、`Deployments/PadMcu`
-- `docs/`：協作規則（CONTRIBUTING.md）、慣例（conventions.md）、交差檢驗規則（REAL_FPRIME_VERIFICATION.md）
+- `docs/`：協作規則（CONTRIBUTING.md）、慣例（conventions.md）、交差檢驗規則（REAL_FPRIME_VERIFICATION.md）、硬體基準與全箭腳位表（hardware/PINMAP.md）
 - `tools/verify/`：真 F´ 建置檢驗腳本
+
+## 硬體基準（2026-12-30 定案）
+
+腳位、匯流排、PWM 通道、電源草圖、WiFi 節點表與 TBD 清單見 [`docs/hardware/PINMAP.md`](docs/hardware/PINMAP.md)。**本次只更新文件與本 README，程式仍是舊硬體的寫法**，各組要改的地方列在 PINMAP §9。
+
+| 項目 | 定案硬體 | 程式現況 |
+|---|---|---|
+| 箭體 | 外徑 90 mm（OD90）、內徑 80 mm（ID80），長 1.1 m；發動機 CTI Pro24-3G 外殼、74F85 藥柱 | 已完整標示 OD90／ID80；本 README 原本寫的 Ø80 是內徑 |
+| DS／US 飛控 MCU | 都用 ESP32-S3（ESP32-S3-DevKitC-1-N8R8；正式硬體為自製 PCB，模組 ESP32-S3-WROOM-1-N8R8） | 只有 Linux SIL，ESP32 版未做 |
+| 箭地鏈路 | **WiFi 主鏈**（地面 AP＋固定 IP STA、UDP）；LoRa **全面棄用**；BLE 保留為現有備用選項。日後若需要長距離鏈路，優先考慮藍牙或 nRF（法規考量） | `LINK_PHY` 預設 `WIFI`；LoRa 驅動與 `LINK_PHY=LORA` 程式尚在，**待無線組另開 PR 移除** |
+| WiFi 節點 | 4 個：DsMcu、UsMcu、DsCam、UsCam（上級相機 XIAO ESP32S3 也連 WiFi） | 已採用 DsMcu .11、UsMcu .12、DsCam .13、UsCam .14（埠 4211～4214）；`WifiDriver/README.md` 尚待補上 UsCam |
+| 尾翼舵機 | 4×SG90（下級尾段） | SG90 ×4，一致 |
+| 級間分離 | 2×MG92B，左右各一，分離時往外轉 5～10°；控制方式照舊設定 | 仍寫 MG996R ×3，**待伺服組改** |
+| 下級降落傘 | 無作動器，分離時由脆弱繩扯出 | FlightMode 仍會發下級開傘指令，沒有硬體接收端（不改 FlightMode） |
+| 上級降落傘 | 1×SG90，依計時器開傘：舵機轉開後上蓋由右下往左上翻、扯掉左邊舌片，彈簧頂出上級上半部並拉出傘；上級兩段最後靠繩子吊在一起返回 | 尚無上級開傘驅動 |
+| 分離偵測 | 不新增分離偵測開關；沿用現有邏輯與參數 | 不變 |
+| 感測器 | DS ICM-20948、DS BME680、US MPU6050，皆為 I2C | 一致，部分尚未接線 |
+| SD 紀錄 | 上下級都有 SD 卡，兩級都用 SPI | `SdLogger` 已支援 DS_LOG／US_LOG；硬體 SPI 後端待接 |
+| 上級雲台 | 取消 | 仍有雲台 2×SG90 的定義，**待移除** |
+| GNSS | 上下級正式 PCB 各有一顆，皆接 UART1 GPIO17／18；先沿用 TEL0157，各級型號待定 | `GnssDriver`（TEL0157），尚未接線 |
+| 下級相機 DsCam | XIAO ESP32S3，尾端外掛 | DsCam 部署仍假設 ESP32-CAM（OV2640），**待相機組改為 XIAO ESP32S3** |
+| 上級相機 | XIAO ESP32S3，上級底部朝下 | 仍寫 OV7670，**待相機組改** |
+| 相機接線 | 兩級相機都以導線接到相機板腳位，連接 MCU（CamLink，採用 I2C）與 SD 卡；由各級供電系統以一條電源線向下插到相機板供電 | `ICamLink.hpp` 的 I2C 腳位仍是 placeholder |
+| 電源 | 下級 4×AA（應為鹼性，未確認）；上級 4×AAA 串聯（每座 2 顆，兩座串聯）；可加小型穩壓；欠壓門檻待電源組定 | `PowerMonitor` 門檻預設 0.0 |
+| 箭對架 UART、夾持槽、發射架 | 延後處理（TBD） | DsMcu 預留 UART2：GPIO47／48 |
 
 ## 部署分工與建置狀態
 建置狀態＝用真 F´（`lib/fprime` v4.4.1）在 Linux 建得起來、SIL 跑得動（`bash tools/verify/fprime_verify.sh --ut --run 3`）。ESP32 版（PIL）五份都還沒做。
@@ -18,8 +43,8 @@
 |---|---|---|---|---|
 | DsMcu | DS 飛控 MCU | 有（Controller／ActuatorMgr／ServoDriver） | ✅ Linux SIL | 1 kHz 即時鏈；級間分離判斷與分離舵機 |
 | UsMcu | US 飛控 MCU | **無** | ✅ Linux SIL | 感測、紀錄、上級傘；感測驅動待接 |
-| DsCam | ESP32-CAM | — | ✅ Linux SIL | 不併入 DsMcu；Sim 不產生像素 |
-| UsCam | OV7670 自有板 | — | ✅ Linux SIL | 不併入 UsMcu |
+| DsCam | XIAO ESP32S3（硬體定案；部署程式仍是 ESP32-CAM） | — | ✅ Linux SIL | 不併入 DsMcu；Sim 不產生像素 |
+| UsCam | XIAO ESP32S3（硬體定案；部署程式仍是 OV7670） | — | ✅ Linux SIL | 不併入 UsMcu |
 | PadMcu | 發射架 ESP32 | — | ✅ Linux SIL | 不上箭；發射許可互鎖、點火、夾持（Issue #24）；驗證器與 I/O 驅動未接 → 停在 SAFE |
 
 ## 重要程式路徑索引
@@ -58,7 +83,7 @@
 | 看什麼 | 路徑 | 說明 |
 |---|---|---|
 | 尾翼舵機驅動（SG90 ×4） | [`Components/Servo/ServoDriver/`](Components/Servo/ServoDriver/README.md) | DsMcu 尚未接線（`actuatorMgr.servoCmdOut` 待接） |
-| 級間分離舵機（MG996R ×3） | [`Components/Servo/SepServoDriver/`](Components/Servo/SepServoDriver/README.md) | 尚未接線 |
+| 級間分離舵機（硬體為 MG92B ×2；現有程式仍是 MG996R ×3） | [`Components/Servo/SepServoDriver/`](Components/Servo/SepServoDriver/README.md) | 尚未接線 |
 | PWM 腳位、LEDC 通道 | [`ServoPwmPins.hpp`](Components/Servo/Pwm/ServoPwmPins.hpp) | |
 | 接線提案 | [`Components/Servo/INTEGRATION.md`](Components/Servo/INTEGRATION.md) | |
 
@@ -79,7 +104,7 @@
 | 下行優先級 P0～P4 | [`ComQueue/README.md` 分層表](Components/Wireless/ComQueue/README.md)、[`ComQueueCore.hpp` `ComPriority`](Components/Wireless/ComQueue/ComQueueCore.hpp#L14)、[`ComQueueCore.cpp`](Components/Wireless/ComQueue/ComQueueCore.cpp) | 同層先進先出、跨層嚴格優先、滿了丟新幀並計數 |
 | 遙測取樣 → 封包 | [`Components/Wireless/TlmSend/`](Components/Wireless/TlmSend/README.md) | 每 APID 的 `rateDiv` |
 | 空中幀格式 | [`Components/Wireless/Framer/`](Components/Wireless/Framer/README.md) | 同步字、長度、標頭、CRC-32；單幀最大酬載 225 B |
-| LoRa 射頻驅動（收發） | [`RfDriverCore.hpp`](Components/Wireless/RfDriver/RfDriverCore.hpp)（接收 `stepRx()`）、[`RfDriverSim/`](Components/Wireless/RfDriverSim/README.md) | TX 照 LoRa 空中時間才算送完（Core 與 Sim 共用 [`LoraTimeOnAir.cpp`](Components/Wireless/RfDriver/LoraTimeOnAir.cpp)；SF7／125 kHz／4:5） |
+| LoRa 射頻驅動（收發；LoRa 已全面棄用，程式待另開 PR 移除；主鏈是 WiFi） | [`RfDriverCore.hpp`](Components/Wireless/RfDriver/RfDriverCore.hpp)（接收 `stepRx()`）、[`RfDriverSim/`](Components/Wireless/RfDriverSim/README.md) | TX 照 LoRa 空中時間才算送完（Core 與 Sim 共用 [`LoraTimeOnAir.cpp`](Components/Wireless/RfDriver/LoraTimeOnAir.cpp)；SF7／125 kHz／4:5） |
 | 藍牙備用傳輸（BLE，ESP32／STM32WB55） | [`Components/Wireless/BleDriver/`](Components/Wireless/BleDriver/README.md)（[`BleLinkCore.hpp`](Components/Wireless/BleDriver/BleLinkCore.hpp)）、[`BleDriverSim/`](Components/Wireless/BleDriverSim/README.md) | 共用 `RfDriverCore`；切片／重組、掉線丟幀；TX 完成由 BleLinkCore 回報，不用 LoRa 空中時間；未放進部署拓樸 |
 | 上行指令驗證、防重放、白名單 | [`Components/Wireless/UplinkAuth/`](Components/Wireless/UplinkAuth/README.md)、[`whitelist/WhitelistGate.hpp`](Components/Wireless/UplinkAuth/whitelist/WhitelistGate.hpp) | ABORT 等上行指令要先過驗證，才會進 FlightMode（`abortValid`） |
 | 地面站接收端：缺口／失聯判斷 | [`tools/GDS/LinkLossView.hpp`](tools/GDS/LinkLossView.hpp)、[`README`](tools/GDS/README.md) | 依 `seq` 算缺口；超過 `lossOfSignal_s`（預設 3 s）沒收到合法幀就標 LOS |
@@ -93,8 +118,8 @@
 | 氣壓計（BME680） | [`Components/EnvSensing/BaroDriver/`](Components/EnvSensing/BaroDriver/README.md) | DsMcu 用 `baroDriverSim` @ 100 Hz |
 | US MPU6050、DHT22（只記錄） | [`UsMpu6050/`](Components/EnvSensing/UsMpu6050/README.md)、[`UsDht22/`](Components/EnvSensing/UsDht22/README.md) | 尚未接線 |
 | GNSS（TEL0157） | [`Components/Gnss/GnssDriver/`](Components/Gnss/GnssDriver/README.md)、[`GnssDriverSim/`](Components/Gnss/GnssDriverSim/GnssDriverSim.cpp) | 失鎖表在 README；尚未接線 |
-| 上級相機 UsCam（OV7670，主相機） | [`Components/Camera/Ov7670Driver/`](Components/Camera/Ov7670Driver/README.md) | UsCam 部署用 `Ov7670DriverSim` |
-| 下級相機 DsCam（ESP32-CAM 模組，內建 OV2640） | [`Components/Camera/DsCam/`](Components/Camera/DsCam/README.md)、[`CamTiming.hpp`](Components/Camera/DsCam/CamTiming.hpp) | DsCam 部署用 `Esp32CamSim`；共用型別在 [`CamTypes/`](Components/Camera/CamTypes/README.md) |
+| 上級相機 UsCam（硬體為 XIAO ESP32S3；現有程式仍是 OV7670，主相機） | [`Components/Camera/Ov7670Driver/`](Components/Camera/Ov7670Driver/README.md) | UsCam 部署用 `Ov7670DriverSim` |
+| 下級相機 DsCam（硬體為 XIAO ESP32S3；現有程式仍是 ESP32-CAM 模組，內建 OV2640） | [`Components/Camera/DsCam/`](Components/Camera/DsCam/README.md)、[`CamTiming.hpp`](Components/Camera/DsCam/CamTiming.hpp) | DsCam 部署用 `Esp32CamSim`；共用型別在 [`CamTypes/`](Components/Camera/CamTypes/README.md) |
 | SD 紀錄 | [`Components/Recorder/SdLogger/`](Components/Recorder/SdLogger/README.md) | 紀錄頻道 ID 在 [`RecordChannels.hpp`](Components/Recorder/SdLogger/RecordChannels.hpp) |
 | 遙測／事件字典（頻道名、APID） | [`TELEMETRY_EVENT_DICTIONARY.md`](Components/Recorder/TELEMETRY_EVENT_DICTIONARY.md) | |
 | 電壓監測、欠壓分級 | [`Components/Power/PowerMonitor/`](Components/Power/PowerMonitor/README.md)、[`UvState/`](Components/Power/PowerMonitor/UvState/README.md) | NOMINAL／UV_WARN／UV_SHED／UV_CRITICAL；接到 ActuatorMgr／FlightMode 尚未接線 |
