@@ -20,7 +20,7 @@
 | 箭體 | 外徑 90 mm（OD90）、內徑 80 mm（ID80），長 1.1 m；發動機 CTI Pro24-3G 外殼、74F85 藥柱 | 已完整標示 OD90／ID80；本 README 原本寫的 Ø80 是內徑 |
 | DS／US 飛控 MCU | 都用 ESP32-S3（ESP32-S3-DevKitC-1-N8R8；正式硬體為自製 PCB，模組 ESP32-S3-WROOM-1-N8R8） | 只有 Linux SIL，ESP32 版未做 |
 | 箭地鏈路 | **WiFi 主鏈**（地面 AP＋固定 IP STA、UDP）；LoRa **全面棄用**；BLE 保留為現有備用選項。日後若需要長距離鏈路，優先考慮藍牙或 nRF（法規考量） | `LINK_PHY` 預設 `WIFI`；LoRa 驅動與 `LINK_PHY=LORA` 程式尚在，**待無線組另開 PR 移除** |
-| WiFi 節點 | 4 個：DsMcu、UsMcu、DsCam、UsCam（上級相機 XIAO ESP32S3 也連 WiFi） | 已採用 DsMcu .11、UsMcu .12、DsCam .13、UsCam .14（埠 4211～4214）；`WifiDriver/README.md` 尚待補上 UsCam |
+| WiFi 節點 | 4 個：DsMcu、UsMcu、DsCam、UsCam（上級相機 XIAO ESP32S3 也連 WiFi） | 已採用 DsMcu .11、UsMcu .12、DsCam .13、UsCam .14（埠 4211～4214）；`WifiDriver/README.md` 已補上 UsCam；目前只有 `DsMcu` 部署接了無線下行鏈，`UsMcu`、`DsCam`、`UsCam` 的部署接線待做 |
 | 尾翼舵機 | 4×SG90（下級尾段） | SG90 ×4，一致 |
 | 級間分離 | 2×MG92B，左右各一，分離時往外轉 5～10°；控制方式照舊設定 | 仍寫 MG996R ×3，**待伺服組改** |
 | 下級降落傘 | 無作動器，分離時由脆弱繩扯出 | FlightMode 仍會發下級開傘指令，沒有硬體接收端（不改 FlightMode） |
