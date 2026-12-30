@@ -7,6 +7,20 @@
 - 速率：rg1kHz，排在 `estimator` 之後、`controller` 之前
 - 依賴：RocketTypes、Power/NvFlags、Wireless/UmbilicalLink（`PadToRocketPort`，架 → 箭）、MCU/Platform（`ResetCause`，FM-20）
 
+## 定案硬體
+以 [docs/hardware/PINMAP.md](../../../docs/hardware/PINMAP.md) 為準。本節只更正硬體說明，FlightMode 的程式與參數沒有改。
+
+- **飛控**：DsMcu（下級）、UsMcu（上級）都用 ESP32-S3-WROOM-1-N8R8；開發階段用 ESP32-S3-DevKitC-1-N8R8。
+- **尾翼**：下級 4 片尾翼各一顆 SG90，共 4×SG90。
+- **級間分離**：2×MG92B，左右各一顆（0°／180°），接 DsMcu GPIO15（左）／GPIO16（右）。分離時長臂往外轉 5～10° 釋放上級。舊的 3×MG996R 已過時。
+  - 現行程式仍送出 `sepMask=0x07`（三個軟體通道），`SepServoDriver` 也仍是三路；改成對應定案硬體是後續工作，本次未改。
+- **下級降落傘（DsMcu）沒有作動器**：傘塞在傘艙，由一條可斷的脆弱繩連接上級；級間分離時，脆弱繩把下級傘扯出，同時斷開。
+  - FlightMode 仍會照原本的計時發出下級開傘指令（`chuteCmdOut`）並記錄 `ChuteDsCommanded`，**這個指令沒有硬體接收端**，不控制下級傘的實際拉出。
+- **上級降落傘**：1×SG90，轉 90°，由 UsMcu 依計時器驅動（GPIO4）。舵機轉開上蓋後，彈簧頂出上級的上半部並拉出上級傘。目前 repo 還沒有上級開傘驅動元件。
+- **上級雲台已取消**，UsMcu 沒有雲台 PWM。程式裡留下的雲台相關事件名稱（`DROP_GIMBAL_DS`、`GIMBAL_US`）只是既有軟體內容，不代表定案硬體有雲台。
+- **相機**：上下級都用 XIAO ESP32S3。DsCam 在下級尾端外掛相機盒；UsCam 在上級底部相機盒，鏡頭朝下。兩台都用 I2C 與各自的飛控連線。舊的 OV7670（上級）與 ESP32-CAM／OV2640（下級）已過時，相機部署待相機組改。
+- **分離偵測**：不新增分離偵測開關，兩級都不分配分離偵測 GPIO。沿用現有分離偵測邏輯與先前算好的參數。下文的「分離開關斷」沿用軟體輸入與流程的原有稱呼。
+
 ## 填空狀態
 
 | 編號 | 內容 | SSS 對應 | 狀態 |
@@ -31,11 +45,11 @@
 | FM-16 | SEP_FAIL 側傘 | `tick` L316–317 | ✅ |
 | FM-17 | ABORT 後續 | `tick` L318–326 | ✅ |
 | FM-18 | 上級（US 部署） | `_tick_us` L478–518 | ✅ **repo 差異**：沒有級間鏈路（見下；問題表 P-1） |
-| FM-19 | 組輸出 | `tick` L331–350 | ✅ `sepMask=0x07`（三顆 MG996R）；SEP_FAIL 時 `ChuteCmd.side=true` |
+| FM-19 | 組輸出 | `tick` L331–350 | ✅ `sepMask=0x07`（現行程式仍送三個軟體通道；定案硬體是 2×MG92B，見「定案硬體」）；SEP_FAIL 時 `ChuteCmd.side=true` |
 | FM-20 | 重啟恢復 | SSS 沒有 | ✅ **Edward 2026-12-04 定規則並授權（Issue #81）**：舵機回中 → 清過期佇列 → 積分歸零 → 用新值重算（管線清空後重算，**不重設飛行狀態**；見下）；NvFlags phase 這次不寫 |
 
-分離開關、著地接觸在軟體裡只是輸入（`DiscreteSample`）。SIL／SSS 用模擬值餵；硬體照這份邏輯與下面的問題表做，
-**邏輯不等硬體**。驅動元件還沒有，所以 F´ 部署裡這兩個輸入目前恆 false。
+分離開關、著地接觸在軟體裡只是輸入（`DiscreteSample`）。SIL／SSS 用模擬值餵；定案硬體不新增分離偵測開關，沿用現有邏輯與先前算好的參數
+（見上面「定案硬體」）。驅動元件還沒有，所以 F´ 部署裡這兩個輸入目前恆 false。
 
 開機會發一次 `LogicIncomplete` 警告（只剩中止指令來源 PIL 接；FM-20 已填）。PIL 接好後刪掉事件。
 
@@ -66,15 +80,15 @@
 1. 架 ARMED → 箭 ARMED；架點火（或倒數剩 ≤ 0.15 s）→ 閂 FIRE
 2. 加速度 > 5 m/s² 持續 20 ms → LIFTOFF → 下一拍 BOOST_PASSIVE → BOOST_ACTIVE
 3. 燃盡（< −5 m/s² 持續 20 ms）→ COAST
-4. **COAST + 3 s → 下令分離（三顆舵機）→ SEPARATED**
+4. **COAST + 3 s → 下令分離（定案硬體：2×MG92B）→ SEPARATED**；分離時，脆弱繩把下級傘扯出並斷開
 5. 分離開關斷 → LS_DESCENT；**5 s 內沒斷 → SEP_FAIL**（開側傘、禁上級傘）
-6. 分離下令 + 1.1 s → 開傘 → LS_CHUTE
+6. 分離下令 + 1.1 s → 軟體發出下級開傘指令 → LS_CHUTE（下級沒有開傘作動器，這個指令沒有硬體接收端）
 7. 著地接觸，或離台 50 s → LS_LANDED
 
 D12 或已驗證中止 → ABORT：立刻分離＋開傘各一次；之後開關斷 → LS_DESCENT，5 s 沒斷 → SEP_FAIL。
 
 ### 上級（US）
-開關斷 → US_COAST → 1.5 s 開上級傘 → US_CHUTE → 著地 → US_LANDED。
+開關斷 → US_COAST → 1.5 s 開上級傘（定案硬體：1×SG90，依計時器）→ US_CHUTE → 著地 → US_LANDED。
 
 ## 問題表（給硬體）
 
@@ -83,6 +97,8 @@ D12 或已驗證中止 → ABORT：立刻分離＋開傘各一次；之後開關
 | P-1 | 上下級不通訊，上級分不出「墊上被碰開（假分）」和「真的分離」 | 上級看到開關斷就當分離，1.5 s 後開傘 → **墊上碰開會在墊上開上級傘** | 擇一：上級分離開關加機械保險（離軌才解除）；或上級加 IMU（UsMpu6050）讓軟體加「已離台」條件 |
 | P-2 | 上級開傘計時起點 | 從「上級開關斷」起算（SSS 從下級下令起算），晚一個舵機放開的時間 | 量舵機放開到開關斷的時間；太長就調 `t_chute_us_s` |
 | P-3 | 分離開關、著地接觸的電氣定義 | 輸入是 `DiscreteSample.sepSwitchOpen`／`groundContact`（true＝斷開／著地） | 驅動要照這個定義輸出；`hdr.valid=false` 時軟體保留上一筆 |
+
+> 定案硬體不新增分離偵測開關，上表 P-1～P-3 保留為既有問題與軟體輸入定義的紀錄；其中加裝分離相關機構的建議不是現行硬體方案。分離偵測邏輯與先前算好的參數都不變。
 
 ## repo 差異（和 SSS 不一樣的地方）
 
@@ -165,8 +181,8 @@ SSS 的上級從級間鏈路收「下級已下令分離」、下令時刻、禁�
 
 ## 輸出
 - `modeOut[6]`：DS 部署廣播 `ds`、US 部署廣播 `us`
-- `sepCmdOut`（mask 0x07）＋`sepCommandedOut`（NV 閂鎖）
-- `chuteCmdOut`（`stage`、`side`）＋`dsChuteCommandedOut`
+- `sepCmdOut`（mask 0x07，現行程式的三個軟體通道；定案硬體是 2×MG92B）＋`sepCommandedOut`（NV 閂鎖）
+- `chuteCmdOut`（`stage`、`side`）＋`dsChuteCommandedOut`（下級開傘指令沒有硬體接收端；`dsChuteCommandedOut` 接到 `NvFlags` 記錄）
 - 舵權 `FmOutputs.authority`（SSS `_authority`）：core 已算，Controller 目前用模式自己判斷，還沒接
 
 ## 測試

@@ -10,11 +10,23 @@
 把 Controller 的「尾翼角（rad）」變成舵機看得懂的「脈寬（µs）」，順便擋掉危險的東西；FlightMode 的分離指令也從這裡轉給分離舵機。
 
 ```
-controller ──FinCmd──►┐                 ┌──ServoCmd──► servoDriver（4×SG90 尾翼）
+controller ──FinCmd──►┐                 ┌──ServoCmd──► servoDriver（4×SG90 尾翼，DsMcu GPIO4～7）
 flightMode ──SepCmd──►│  ActuatorMgr    │
-powerMon ───UvState──►│                 └──SepCmd────► sepServoDriver（MG996R 分離）
+powerMon ───UvState──►│                 └──SepCmd────► sepServoDriver（定案硬體：2×MG92B 分離，DsMcu GPIO15／16）
 rg1kHz ─────Sched────►┘
 ```
+
+## 定案硬體
+以 [docs/hardware/PINMAP.md](../../../docs/hardware/PINMAP.md) 為準。本節只更正硬體說明，ActuatorMgr 的程式與參數沒有改。
+
+- DsMcu（下級）與 UsMcu（上級）都用 ESP32-S3-WROOM-1-N8R8。ActuatorMgr 只部署在 DsMcu。
+- 下級尾翼：4×SG90，GPIO4～7。
+- 級間分離：2×MG92B，左右各一顆（0°／180°），GPIO15（左）／GPIO16（右）；分離時長臂往外轉 5～10° 釋放上級。舊的 3×MG996R 已過時。
+  - 現行程式仍從 FlightMode 收 `mask=0x07`，`SepServoDriver` 仍是三路；改成對應定案硬體是後續工作，本次未改。
+- **下級降落傘（DsMcu）沒有作動器**：傘塞在傘艙，由一條可斷的脆弱繩連接上級；級間分離時，脆弱繩把下級傘扯出，同時斷開。ActuatorMgr 不控制下級開傘。FlightMode 仍會發出下級開傘指令（`chuteCmdOut`／`ChuteDsCommanded`），**這個指令沒有硬體接收端**。
+- 上級降落傘用 1×SG90，由 UsMcu 依計時器驅動（GPIO4），不經過 ActuatorMgr；目前 repo 還沒有上級開傘驅動元件。
+- 上級雲台已取消。上下級相機都用 XIAO ESP32S3，透過 I2C 與各自的飛控連線；舊的 OV7670 已過時。
+- 分離偵測不新增開關，沿用現有分離偵測邏輯與先前算好的參數。
 
 ## 尾翼路（每 1 ms）
 
@@ -52,7 +64,7 @@ fin_rad[i] ─► 速率限制（10.47 rad/s）─► 限幅 ±30° ─► 舵�
 
 - 收 FlightMode 的 `SepCmd`：`valid=false` 或 `seq` 不是新的 → 丟棄（`SepDropped`）。
 - `sepStagger_s = 0`（預設）：整個 mask 同一拍轉出。
-- `sepStagger_s > 0`：照位元順序一顆一顆放，間隔 `sepStagger_s`（SSS §10「三顆 MG996R 錯開 Δ ms」；**Δ 還沒定**）。
+- `sepStagger_s > 0`：照輸入遮罩的位元順序，逐一送出軟體通道，間隔 `sepStagger_s`（**Δ 還沒定**）。現行 FlightMode 送 `0x07`，所以會依序送出三個軟體通道，與定案硬體的 2×MG92B 尚未一致。
 - **欠壓不擋分離**（gates：欠壓 → 舵中立、分離不鎖）。
 - fire-once、NV 閂鎖由 `SepServoDriver`＋`NvFlags` 負責，這裡不重做。
 
@@ -75,7 +87,7 @@ ST-ACT-MAP-RATE   第一拍不動、第二拍被速率限制、穩態 0.1 rad �
 ST-ACT-LIMIT      限幅 30° → 1667 µs；連桿比放大撞 1000／2000 硬限
 ST-ACT-DIR-TRIM   dir=−1 反向；trim 疊加
 ST-ACT-LOCK       四種鎖中位原因；UV_WARN 不鎖、UV_SHED 鎖；解鎖平滑起步
-ST-ACT-SEP        valid=false 丟、UV_CRITICAL 仍分離、只送一次、錯開 10 ms 三顆依序
+ST-ACT-SEP        valid=false 丟、UV_CRITICAL 仍分離、只送一次、錯開 10 ms、以遮罩 0x07 依序送出三個軟體通道（現行測試）
 ActuatorMgrCore: PASS
 ```
 
