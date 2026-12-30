@@ -35,4 +35,4 @@ tools/verify/fprime_verify.sh --run 5 Components/Camera/CamTypes Components/Came
 
 ## 還沒定
 - 雲台 2×SG90 在 UsMcu（`gimbalServoDriver` 0x3200），不在這塊板子。
-- CamLink（UsMcu ↔ 相機板）指令鏈路、腳位：ESP32 平台 PR 的全箭腳位表。
+- CamLink（UsMcu ↔ 相機板）：I2C。飛控側 GPIO8（SDA）／GPIO9（SCL）；相機側 XIAO ESP32S3 D4＝GPIO5（SDA）／D5＝GPIO6（SCL）；相機從機 7-bit 位址 `0x2A`（與 DsCam 相同，因為兩台在不同級的匯流排上）。依 `docs/hardware/PINMAP.md` 與公開腳位表選定，未經硬體實測。見 `Components/Camera/DsCam/ICamLink.hpp`。本部署的硬體描述仍寫 OV7670，改為 XIAO ESP32S3 屬 C1。

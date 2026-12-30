@@ -31,4 +31,4 @@ tools/verify/fprime_verify.sh --run 5 Components/Camera/CamTypes Components/Came
 - 地面預覽（`IGroundPreviewLink`，HTTP 144P）不在 F´ 拓樸內。
 
 ## 還沒定
-- CamLink（DsMcu ↔ 相機板）指令鏈路、腳位：ESP32 平台 PR 的全箭腳位表。
+- CamLink（DsMcu ↔ 相機板）：I2C。飛控側 GPIO8（SDA）／GPIO9（SCL）；相機側 XIAO ESP32S3 D4＝GPIO5（SDA）／D5＝GPIO6（SCL）；相機從機 7-bit 位址 `0x2A`。依 `docs/hardware/PINMAP.md` 與公開腳位表選定，未經硬體實測。見 `Components/Camera/DsCam/ICamLink.hpp`。本部署的硬體描述仍寫 ESP32-CAM，改為 XIAO ESP32S3 屬 C1。

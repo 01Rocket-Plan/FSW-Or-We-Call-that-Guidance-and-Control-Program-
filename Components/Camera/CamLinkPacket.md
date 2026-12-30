@@ -1,4 +1,4 @@
-# CamLink 封包格式提案（ESP32-CAM ↔ DS 飛控，I2C）
+# CamLink 封包格式提案（相機板 XIAO ESP32S3 ↔ 該級飛控，I2C）
 
 > 提案文件，**不**進入 `RocketTypes`。實體腳位／位址定案後再實作 I2C 驅動。
 > 本鏈路**只**承載指令、狀態與幀數通知；影像像素禁止走此鏈路。
@@ -9,8 +9,11 @@
 |------|-----|
 | 匯流排 | I2C |
 | 時脈 | 預設 400 kHz（`I2C_CLOCK_HZ` 可調） |
-| 腳位 | placeholder（對齊 Anatoly 腳位表） |
-| 7-bit 位址 | TBD |
+| 腳位（飛控側） | DsMcu／UsMcu：GPIO8（SDA）／GPIO9（SCL），見 `docs/hardware/PINMAP.md` §3、§4、§7 |
+| 腳位（相機側） | XIAO ESP32S3：D4＝GPIO5（SDA）／D5＝GPIO6（SCL），上下級相同，見 `DsCam/ICamLink.hpp` |
+| 7-bit 位址 | `0x2A`（相機為從機；上下級各自一條匯流排，兩台同址） |
+
+腳位與位址是依 PINMAP 與 Seeed／NXP 公開資料選定的值，**未經硬體實測**（實測待 HIL）。本次只填數值，不改本文件的幀格式與訊息類型。
 
 ## 通用幀格式
 
