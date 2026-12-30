@@ -75,7 +75,7 @@ void Esp32Cam::loadParams() {
   m_pinSda = this->paramGet_I2C_PIN_SDA(v);
   m_pinScl = this->paramGet_I2C_PIN_SCL(v);
   (void)m_pinSda;
-  (void)m_pinScl;  // 飛控側腳位（預設 GPIO8／9）；目前只記錄，實體 I2C 驅動尚未接入，鏈路只用位址
+  (void)m_pinScl;  // 相機側腳位（預設 GPIO5／6）；目前只記錄，實體 I2C 驅動尚未接入，鏈路只用位址
   m_core.configure(model, role, miss, frameLim);
   m_core.setI2cClockHz(clk);
   m_link.setAddr(m_i2cAddr);

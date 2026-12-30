@@ -1,6 +1,6 @@
 // ICamLink：相機板（XIAO ESP32S3）與該級飛控之間的抽象位元組鏈路（實體層為 I2C）
 // 規則：純介面、無實體層實作。腳位與位址依 docs/hardware/PINMAP.md（main fad283e）與公開腳位表選定。
-// 本鏈路只傳指令、狀態與幀數，禁止傳影像像素。
+// 本鏈路只傳小型中繼資料（指令、狀態與幀數）或縮圖；完整 JPEG 錄在相機板本機 microSD。縮圖訊息尚未定義。
 #ifndef COMPONENTS_CAMERA_DSCAM_ICAMLINK_HPP
 #define COMPONENTS_CAMERA_DSCAM_ICAMLINK_HPP
 

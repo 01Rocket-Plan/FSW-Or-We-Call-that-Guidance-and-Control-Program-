@@ -30,5 +30,10 @@ tools/verify/fprime_verify.sh --run 5 Components/Camera/CamTypes Components/Came
 - SIL 沒有自動對 `sdLogger` 下 `START`（同 UsCam）。
 - 地面預覽（`IGroundPreviewLink`，HTTP 144P）不在 F´ 拓樸內。
 
+## 相機儲存與 CamLink（定案）
+
+- 儲存定案（首席 2026-12-31）：上下級相機板各自把 JPEG 錄到自己板上的 microSD；相機部署裡的 sdLogger（SdLoggerSim）保留，代表相機板本機 SD。CamLink 只傳小型中繼資料（指令、狀態、幀數）或縮圖，不傳完整影像。
+
 ## 還沒定
 - CamLink（DsMcu ↔ 相機板）：I2C。飛控側 GPIO8（SDA）／GPIO9（SCL）；相機側 XIAO ESP32S3 D4＝GPIO5（SDA）／D5＝GPIO6（SCL）；相機從機 7-bit 位址 `0x2A`。依 `docs/hardware/PINMAP.md` 與公開腳位表選定，未經硬體實測。見 `Components/Camera/DsCam/ICamLink.hpp`。本部署的硬體描述仍寫 ESP32-CAM，改為 XIAO ESP32S3 屬 C1。
+- CamLink 尚未完成：本部署的 Esp32Cam 參數 I2C_PIN_SDA／I2C_PIN_SCL 預設為相機側 5／6。XIAO ESP32S3 作為 I2C 從機的實體驅動尚未實作；I2C 上拉電阻待定。

@@ -8,7 +8,8 @@ module Components {
   constant Esp32Cam_DECLARED_ROLE = CamRole.DS_CAM
   @ 單次 imageOut 分塊大小（bytes）＝CAM_IMAGE_CHUNK_MAX
   constant Esp32Cam_FRAME_BUF_MAX = CAM_IMAGE_CHUNK_MAX
-  @ CamLink I2C（docs/hardware/PINMAP.md）：本元件是飛控側驅動，腳位參數預設為飛控側 GPIO8（SDA）／GPIO9（SCL）。
+  @ CamLink I2C（docs/hardware/PINMAP.md）：本元件部署在相機板 DsCam，腳位參數預設為相機側 XIAO ESP32S3 D4／GPIO5（SDA）／D5／GPIO6（SCL）。
+  @ 飛控側是 GPIO8（SDA）／GPIO9（SCL）；在 XIAO 上 GPIO8／9 是 microSD 的 SPI 腳。
   @ 相機側（XIAO ESP32S3）腳位 D4／GPIO5（SDA）、D5／GPIO6（SCL）與從機位址 0x2A 見 ICamLink.hpp。規格書選定，未實測。
 
   passive component Esp32Cam {
@@ -63,10 +64,10 @@ module Components {
     param I2C_CLOCK_HZ: U32 default 400000
     @ 相機（I2C 從機）7-bit 位址；預設 0x2A（ICamLink.hpp kAddr7）
     param I2C_ADDR: U8 default 0x2A
-    @ 飛控側 SDA GPIO；預設 8（PINMAP §3、§4）
-    param I2C_PIN_SDA: U8 default 8
-    @ 飛控側 SCL GPIO；預設 9（PINMAP §3、§4）
-    param I2C_PIN_SCL: U8 default 9
+    @ 相機側 XIAO ESP32S3 SDA GPIO；預設 5（D4，ICamLink.hpp kXiaoPinSda）
+    param I2C_PIN_SDA: U8 default 5
+    @ 相機側 XIAO ESP32S3 SCL GPIO；預設 6（D5，ICamLink.hpp kXiaoPinScl）
+    param I2C_PIN_SCL: U8 default 6
     @ ESP32-CAM 模組（內建 OV2640，有硬體 JPEG）韌體 esp32-camera 的 jpeg_quality（0–63，越小畫質越好）。預設 12＝esp32-camera README 範例值。
     @ 相機組可再改；送到 ESP32-CAM 的 ICamLink 指令待定（CamLinkPacket.md）。見 CamTiming.hpp
     param JPEG_QUALITY: U8 default 12
