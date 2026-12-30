@@ -5,16 +5,16 @@ module Components {
   enum BleHwModel : U8 { STM32WB55CGU6_INTERNAL_BLE = 0, ESP32_INTERNAL_BLE = 1 }
 
   @ BLE 角色：PAD_CHECKOUT_LINK＝發射台／地面檢測近距離鏈路（預設）；
-  @ AIR_GROUND_LINK＝箭地鏈路（備用，距離需求待評估，主飛行鏈仍為 LoRa RfDriver）
+  @ AIR_GROUND_LINK＝箭地鏈路（備用，距離需求待評估，主飛行鏈仍為 WiFi 主鏈 WifiDriver）
   enum BleHwRole : U8 { PAD_CHECKOUT_LINK = 0, AIR_GROUND_LINK = 1 }
 
   @ BLE 實體層。預設 LE_1M。LE_2M 僅 BLE 5+ 晶片可用（例如 STM32WB55）；
   @ 初代 ESP32 僅支援 LE_1M，設成 LE_2M 會自動回退 LE_1M。兩者都不支援 LE Coded PHY。
   enum BlePhy : U8 { LE_1M = 0, LE_2M = 1 }
 
-  @ 藍牙備用傳輸（BLE）驅動（LoRa RfDriver 的備用；主飛行鏈仍為 LoRa）；Base ID 0x8800
-  @ 埠集合與 RfDriver 完全相同 → 拓樸可直接替換 rfDriver 實例；上層 Framer／ComQueue／UplinkAuth 不變
-  @ 狀態機沿用 RfDriverCore（OFF→INIT→SELFTEST→READY／FAULT），BLE 切片／重組／掉線在 BleLinkCore
+  @ 藍牙備用傳輸（BLE）驅動（WiFi 主鏈 WifiDriver 的備用；主飛行鏈仍為 WiFi 主鏈）；Base ID 0x8800
+  @ 埠集合與 WifiDriver 完全相同 → 拓樸可直接替換 linkDriver 實例；上層 Framer／ComQueue／UplinkAuth 不變
+  @ 狀態機沿用 LinkDriverCore（OFF→INIT→SELFTEST→READY／FAULT），BLE 切片／重組／掉線在 BleLinkCore
   @ 硬體存取經 IBleHal（平台用 ESP-IDF NimBLE／Bluedroid 或 STM32_WPAN 實作；未接 HAL 時 INIT 失敗 → FAULT）
   passive component BleDriver {
 
@@ -53,9 +53,9 @@ module Components {
     @ 連線監督逾時 ms
     param supervisionTimeout_ms: U16 default 2000
 
-    @ 以下與 RfDriver 同義（給 RfDriverCore）
-    @ TX 逾時：預期送完之後再多等的秒數（與 RfDriver 同義）。BLE 由 BleLinkCore 回報送完、
-    @ 不套 LoRa 空中時間，預期送完時間視為 0 → 送出後 txTimeout_s 內最後一片沒被 HAL 收下就算逾時（逾時時清掉這一幀）
+    @ 以下與 WifiDriver 同義（給 LinkDriverCore）
+    @ TX 逾時：預期送完之後再多等的秒數（與 WifiDriver 同義）。BLE 由 BleLinkCore 回報送完、
+    @ 不套 WiFi 主鏈 空中時間，預期送完時間視為 0 → 送出後 txTimeout_s 內最後一片沒被 HAL 收下就算逾時（逾時時清掉這一幀）
     param txTimeout_s: F64 default 1.0
     param initDeadline_s: F64 default 2.0
     param selftestDeadline_s: F64 default 2.0

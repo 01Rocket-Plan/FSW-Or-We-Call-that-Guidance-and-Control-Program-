@@ -6,7 +6,7 @@
 // 5) 大端序可重現（黃金向量）
 // 6) 緩衝不足拒絕並發事件
 // 7) APID 超 11 位拒絕並發事件
-// 8) 預設 frameMax_B=255（SX1278 單包上限）
+// 8) 預設 frameMax_B=255
 // 9) 超過 255 Byte 拒絕；恰 255 通過
 #include "Components/Wireless/Framer/FramerCore.hpp"
 #include <cassert>
@@ -212,14 +212,14 @@ static int FramerLegacyMain() {
     std::printf("Test7 BAD_APID OK\n");
   }
 
-  // ---- Test 8: 預設 frameMax_B = 255（LoRa Ra-02／SX1278 單包上限）----
+  // ---- Test 8: 預設 frameMax_B = 255 ----
   {
     FramerCore core;
     assert(core.frameMax() == 255);
     std::printf("Test8 default frameMax_B=255 OK\n");
   }
 
-  // ---- Test 9: 總長超過 255 拒絕（SX1278 單包上限）----
+  // ---- Test 9: 總長超過 255 拒絕 ----
   {
     // header 26 + trailer 4 = 30；payload 需 > 225 才讓 total > 255
     uint8_t payload[226];

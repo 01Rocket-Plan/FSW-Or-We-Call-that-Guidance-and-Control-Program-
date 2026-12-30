@@ -4,7 +4,7 @@
 - Base ID：`0x8300`（`docs/conventions.md` §5）
 - 狀態：完整 F´ 外殼（`UplinkAuth.fpp`／`.hpp`／`.cpp`）＋解幀／驗證／冪等中止／ACK 管線（`UplinkPipelineCore`）＋HMAC-SHA256／防重放（`UplinkAuthCore`）＋白名單查表（`whitelist/`）
 - DsMcu 接線：
-  - `linkDriver.dataOut -> uplinkAuth.dataIn`（`LINK_PHY=WIFI|LORA` 通用）
+  - `linkDriver.dataOut -> uplinkAuth.dataIn`（載體中性，預設 `LINK_PHY=WIFI`）
   - `flightMode.modeOut[2] -> uplinkAuth.modeIn`
   - `uplinkAuth.ackOut -> comQueue.comIn[1]`（`type = 0x05` ACK 走 P1 保證送達 FIFO，先於所有 P1 遙測；不動 Issue #87 凍結的 `comQueue.comIn[0]`）
 - HMAC：**deny-by-default**；豁免表預設僅 US 雲台 opcode（**待 Edward 定**）

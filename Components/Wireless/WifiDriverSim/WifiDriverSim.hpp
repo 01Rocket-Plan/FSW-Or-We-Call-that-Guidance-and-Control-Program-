@@ -1,13 +1,13 @@
 // ======================================================================
 // \title  WifiDriverSim.hpp
 // \author 無線組（Viktor）
-// \brief  WiFi 傳輸 Sim F´ 外殼（Base ID 0x8980；內含 RfDriverCore＋WifiLinkCore＋WifiHalSim）。
+// \brief  WiFi 傳輸 Sim F´ 外殼（Base ID 0x8980；內含 LinkDriverCore＋WifiLinkCore＋WifiHalSim）。
 //
-//   為什麼用不透明儲存（pimpl）：RfDriverCore.hpp 的 Components::DrvState 與同拓樸
+//   為什麼用不透明儲存（pimpl）：LinkDriverCore.hpp 的 Components::DrvState 與同拓樸
 //   BaroDriverSim 用的 Bme680Core.hpp 同名，拓樸自動碼會把兩者放進同一個編譯單元。
 //   本標頭不 include 任何 Core 標頭，把 Core／Link／Hal 放在 .cpp 的固定大小緩衝（不配置記憶體）。
 //
-//   埠集合與 WifiDriver／RfDriverSim 相同，可在部署拓樸以 LINK_PHY=WIFI（預設）
+//   埠集合與 WifiDriver／BleDriver 相同，可在部署拓樸以 LINK_PHY=WIFI（預設）
 //   直接作為 linkDriver 實例。不得讀取任何 truth／飛行狀態。
 // ======================================================================
 #ifndef COMPONENTS_WIRELESS_WIFIDRIVERSIM_HPP

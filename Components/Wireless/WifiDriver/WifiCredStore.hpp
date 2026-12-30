@@ -28,7 +28,7 @@ class IWifiCredStore {
   virtual bool getPassword(char* buf, std::size_t maxLen) = 0;
 };
 
-//! 空憑證（缺失）——init 會失敗，RfDriverCore 進 FAULT。
+//! 空憑證（缺失）——init 會失敗，LinkDriverCore 進 FAULT。
 class EmptyWifiCredStore final : public IWifiCredStore {
  public:
   bool getSsid(char* buf, std::size_t maxLen) override {

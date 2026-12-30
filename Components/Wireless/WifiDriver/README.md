@@ -1,7 +1,7 @@
 # WifiDriver（100 m 任務 WiFi 主鏈驅動）
 
 - Base ID：`0x8900`；Sim `WifiDriverSim` `0x8980`（＝+0x80）
-- 定位：2026-12-18 決定將 100 m 任務的箭地鏈路由 LoRa 改為一般 WiFi。建置時透過 `LINK_PHY` 選擇載體（**預設 `WIFI`**），LoRa（`RfDriver`，`0x8400`）與 BLE（`BleDriver`，`0x8800`）驅動保留可選。
+- 定位：箭地主鏈為一般 WiFi。建置時透過 `LINK_PHY` 選擇載體（**預設 `WIFI`**）；BLE（`BleDriver`，`0x8800`）保留為備用選項，與 WiFi 共用 `LinkDriverCore`。原 LoRa 驅動（`RfDriver` `0x8400`／`RfDriverSim` `0x8480`）與 `LINK_PHY=LORA` 已全面棄用並移除。
 - 同一套驅動是通用 UDP 資料報管道，**不解析或改寫幀內容**。
 
 ## 網路架構（地面 AP＋三個 STA）
@@ -29,8 +29,7 @@
 # 預設 WiFi（WifiDriverSim, 0x8980）
 cmake .. -DLINK_PHY=WIFI
 
-# 切回 LoRa（RfDriverSim, 0x8480）
-cmake .. -DLINK_PHY=LORA
+# LoRa 已全面棄用並移除；傳入 -DLINK_PHY=LORA 會在 configure 階段明確報錯
 
 # BLE（目前 BleDriverSim 尚無 F´ 外殼，選擇會明確建置失敗）
 cmake .. -DLINK_PHY=BLE
@@ -46,7 +45,7 @@ cmake .. -DLINK_PHY=BLE
 
 ## 上行緩衝與 `WifiRestart` throttle
 
-- `WifiDriver::onUplink`、`WifiDriverSim::onUplink` 與 `RfDriverCore::stepRx` 均對齊 512 B（`kWifiMaxFrame`），256～512 B 的上行資料報不被截斷；超過 512 B 仍整包丟並計入 `RxOverflowDrops`。LoRa 幀上限與行為不變（≤255 B）。
+- `WifiDriver::onUplink`、`WifiDriverSim::onUplink` 與 `LinkDriverCore::stepRx` 均對齊 512 B（`kWifiMaxFrame`），256～512 B 的上行資料報不被截斷；超過 512 B 仍整包丟並計入 `RxOverflowDrops`。（原 LoRa 驅動與 `LINK_PHY=LORA` 已全面移除。）
 - `WifiRestart` 事件加上 `throttle 20`，與 `WifiLinkUp`／`WifiLinkDown` 一致。
 
 ## 憑證
