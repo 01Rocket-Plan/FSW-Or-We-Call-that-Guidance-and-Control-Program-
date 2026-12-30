@@ -56,7 +56,7 @@ module Components {
       severity activity high \
       format "camera recover attempt {}/{}"
 
-    @ 開機感測器自動偵測成功（每次 POWER_ON 最多一次）。sensorPid：OV2640＝0x26、OV3660＝0x3660（esp32-camera sensor.h）
+    @ 開機感測器自動偵測成功（POWER_ON 與 FAULT 自動重試時，每次偵測成功各發一次）。sensorPid：OV2640＝0x26、OV3660＝0x3660（esp32-camera sensor.h）
     event CamSensorDetected(sensor: CamSensor, sensorPid: U16) \
       severity activity high \
       format "camera sensor detected {} pid=0x{x}"
@@ -141,7 +141,7 @@ module Components {
       severity activity high \
       format "camera recover attempt {}/{}"
 
-    @ 開機感測器自動偵測成功（每次 POWER_ON 最多一次）。sensorPid：OV2640＝0x26、OV3660＝0x3660（esp32-camera sensor.h）
+    @ 開機感測器自動偵測成功（POWER_ON 與 FAULT 自動重試時，每次偵測成功各發一次）。sensorPid：OV2640＝0x26、OV3660＝0x3660（esp32-camera sensor.h）
     event CamSensorDetected(sensor: CamSensor, sensorPid: U16) \
       severity activity high \
       format "camera sensor detected {} pid=0x{x}"

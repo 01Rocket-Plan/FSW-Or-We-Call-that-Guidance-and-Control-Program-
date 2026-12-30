@@ -32,7 +32,7 @@ class ICamSink {
     (void)photoNumber;
     (void)recFrameRef;
   }
-  // 開機感測器偵測成功（每次 POWER_ON 最多一次）。pid 是讀到的 sensor PID。預設無動作。
+  // 開機感測器偵測成功（POWER_ON 與 FAULT 自動重試時，每次偵測成功各發一次）。pid 是讀到的 sensor PID。預設無動作。
   virtual void onSensorDetected(CamSensor sensor, uint16_t pid) {
     (void)sensor;
     (void)pid;

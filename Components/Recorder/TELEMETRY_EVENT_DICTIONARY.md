@@ -211,7 +211,7 @@ FPP 硬體型號／角色：`SdCardModel.MICRO_SDHC_UHS_I_16GB`（媒體卡，Ed
 - `CamModel`（`Components/Camera/CamTypes/CamTypes.fpp`，`CamStatus.model` 用）：`OV7670 = 0`、`ESP32_CAM = 1` 保留不重編；新增 `XIAO_ESP32S3 = 2`，上下級相機都用這個值。
 - `CamStatus` 欄位與打包不變：`camState`、`fault`、`frameCount`、`model`、`role`。
 - 新增列舉 `CamSensor`：`OV2640 = 0`、`OV3660 = 1`。只用於事件參數，不在 `CamStatus` 裡。
-- 新增事件 `CamSensorDetected(sensor: CamSensor, sensorPid: U16)`（ACTIVITY_HI），`Esp32Cam`／`Esp32CamSim` 在每次 `POWER_ON` 的開機感測器偵測成功時發一次。偵測失敗走既有 `FaultRaised`，`CamFault::ID_MISMATCH`（沒有新增 fault 值）。事件 ID 見下表。
+- 新增事件 `CamSensorDetected(sensor: CamSensor, sensorPid: U16)`（ACTIVITY_HI），`Esp32Cam`／`Esp32CamSim` 在每次 `POWER_ON` 以及 FAULT 自動重試回到 INIT 時，感測器偵測成功就發一次。偵測失敗走既有 `FaultRaised`，`CamFault::ID_MISMATCH`（沒有新增 fault 值）。事件 ID 見下表。
 - 事件 `RecoverAttempt(attempt: U32, limit: U32)`（ACTIVITY_HI）自舊上級 OV7670 驅動移入 `Esp32Cam`／`Esp32CamSim`：FAULT 自動重試（K／R）每次自動重進 INIT 前發一次。預設 US_CAM 開、DS_CAM 關（參數 `FAULT_RECOVER`：0 關、1 開、其他值依角色，預設 2；`FAULT_RECOVER_K` 預設 5、`FAULT_RECOVER_R` 預設 3）。
 - 相機元件 ID：DsCam `Esp32CamSim` 0x7080（真機 `Esp32Cam` 0x7000）；UsCam 改用 `Esp32CamSim` 0x7180（真機 `Esp32Cam` 0x7100）。
 
