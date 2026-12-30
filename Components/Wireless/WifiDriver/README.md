@@ -1,7 +1,7 @@
 # WifiDriver（100 m 任務 WiFi 主鏈驅動）
 
 - Base ID：`0x8900`；Sim `WifiDriverSim` `0x8980`（＝+0x80）
-- 定位：2026-12-18 決定將 100 m 任務的箭地鏈路由 LoRa 改為一般 WiFi。建置時透過 `LINK_PHY` 選擇載體（**預設 `WIFI`**），LoRa（`RfDriver`，`0x8400`）與 BLE（`BleDriver`，`0x8800`）驅動保留可選。
+- 定位：2026-12-18 決定將 100 m 任務的箭地鏈路由 LoRa 改為一般 WiFi。建置時透過 `LINK_PHY` 選擇載體（**預設 `WIFI`**）。**LoRa 已全面棄用**；LoRa 驅動（`RfDriver`，`0x8400`）與 `LINK_PHY=LORA` 建置選項目前仍在，待無線組另開 PR 移除。BLE（`BleDriver`，`0x8800`）保留為現有備用選項。
 - 同一套驅動是通用 UDP 資料報管道，**不解析或改寫幀內容**。
 
 ## 網路架構（地面 AP＋四個 STA）
@@ -30,7 +30,7 @@
 # 預設 WiFi（WifiDriverSim, 0x8980）
 cmake .. -DLINK_PHY=WIFI
 
-# 切回 LoRa（RfDriverSim, 0x8480）
+# LoRa（RfDriverSim, 0x8480）：已全面棄用，僅為現存選項，待另開 PR 移除
 cmake .. -DLINK_PHY=LORA
 
 # BLE（目前 BleDriverSim 尚無 F´ 外殼，選擇會明確建置失敗）
