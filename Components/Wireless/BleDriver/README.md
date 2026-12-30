@@ -1,7 +1,7 @@
 # BleDriver（藍牙備用傳輸，BLE）
 
 - Base ID：`0x8800`；Sim `BleDriverSim` `0x8880`（＝+0x80）
-- 定位：WiFi 主鏈（`WifiDriver`，0x8900）的**備用傳輸**（原 WiFi 主鏈 `WifiDriver` 0x8400 已全面棄用並移除；日後若需要長距離鏈路將優先評估藍牙或 nRF）。本元件保留為可切換驅動，**目前不放進任何部署拓樸**。
+- 定位：WiFi 主鏈（`WifiDriver`，0x8900）的**備用傳輸**（原 LoRa 驅動 `RfDriver` 0x8400 已全面棄用並移除；日後若需要長距離鏈路將優先評估藍牙或 nRF）。本元件保留為可切換驅動，**目前不放進任何部署拓樸**。
 - 適用場景：桌上／PIL／地面檢測／發射台近距離 checkout，或日後長距離鏈路評估。現行飛行主鏈為 WiFi。
 - 角色：預設 `PAD_CHECKOUT_LINK`（發射台／地面檢測近距離鏈路）；`AIR_GROUND_LINK` 保留給評估用。
 

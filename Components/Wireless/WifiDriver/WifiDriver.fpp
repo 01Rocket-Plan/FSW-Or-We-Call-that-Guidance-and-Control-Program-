@@ -13,7 +13,7 @@ module Components {
   enum WifiMode : U8 { STA = 0, SOFT_AP = 1 }
 
   @ WiFi 傳輸驅動（100 m 任務主鏈，Base ID 0x8900）
-  @ 埠集合與 BleDriver／BleDriver 完全相同 → 拓樸可直接以 LINK_PHY 替換 linkDriver；上層 Framer／ComQueue 不變
+  @ 埠集合與 BleDriver 完全相同 → 拓樸可直接以 LINK_PHY 替換 linkDriver；上層 Framer／ComQueue 不變
   @ 狀態機沿用 LinkDriverCore（OFF→INIT→SELFTEST→READY／FAULT），UDP 送收與非阻塞重連在 WifiLinkCore
   @ 硬體存取經 IWifiHal（平台用 ESP-IDF esp_wifi＋lwIP UDP 實作；未接 HAL 時 INIT 失敗 → FAULT）
   passive component WifiDriver {
@@ -55,9 +55,9 @@ module Components {
     @ 為真時，從最近一次成功收到的來源更新對端（方便測試）
     param learnPeerFromRx: bool default false
 
-    @ 以下與 BleDriver／BleDriver 同義（給 LinkDriverCore）
+    @ 以下與 BleDriver 同義（給 LinkDriverCore）
     @ TX 逾時：預期送完之後再多等的秒數。WiFi 由 WifiLinkCore 回報送完、
-    @ 不套 其他載體 空中時間，預期送完時間視為 0 → 送出後 txTimeout_s 內沒被 HAL 收下就算逾時
+    @ 不等待載體空中時間，預期送完時間視為 0 → 送出後 txTimeout_s 內沒被 HAL 收下就算逾時
     param txTimeout_s: F64 default 1.0
     param initDeadline_s: F64 default 2.0
     param selftestDeadline_s: F64 default 2.0
