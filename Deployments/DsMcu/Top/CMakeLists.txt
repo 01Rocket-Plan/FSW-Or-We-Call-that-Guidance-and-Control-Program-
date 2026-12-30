@@ -51,4 +51,5 @@ register_fprime_module(
         Fw_Logger
         ${LINK_DRIVER_DEP}
         Components_Wireless_UplinkAuth
+        Components_Gnss_GnssDriver
 )

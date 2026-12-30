@@ -7,4 +7,5 @@ register_fprime_module(
         "${CMAKE_CURRENT_LIST_DIR}/UsMcuTopology.cpp"
     DEPENDS
         Fw_Logger
+        Components_Gnss_GnssDriver
 )

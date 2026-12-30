@@ -30,6 +30,7 @@ module UsMcu {
     instance usDht22
     instance sdLogger
     instance nvFlags
+    instance gnssDriver
 
     command connections instance CdhCore.cmdDisp
     event connections instance CdhCore.events
@@ -72,6 +73,8 @@ module UsMcu {
       rateGroupDriver.CycleOut[Ports_RateGroups.rg100Hz] -> rg100Hz.CycleIn
       rg100Hz.RateGroupMemberOut[0] -> usMpu6050.schedIn
       rg100Hz.RateGroupMemberOut[1] -> sdLogger.schedIn
+      # GNSS 接在既有成員之後，保留原本的速率群組埠編號。
+      rg100Hz.RateGroupMemberOut[2] -> gnssDriver.schedIn
 
       rateGroupDriver.CycleOut[Ports_RateGroups.rg1Hz] -> rg1Hz.CycleIn
       rg1Hz.RateGroupMemberOut[0] -> CdhCore.tlmSend.Run
@@ -93,6 +96,12 @@ module UsMcu {
       # 待接（見 README「還沒接的」）：
       #   gimbalServoDriver（0x3200）
       #   上級開傘驅動（FM-IN-7）
+    }
+
+    # GNSS（C6）：目前只送紀錄，不接任何估態或控制元件。
+    connections GnssChain {
+      # fixOut[0]（遙測）不接線：UsMcu 尚無自訂 tlmSend，下行鏈由 Edward 決定。
+      gnssDriver.fixOut[1] -> sdLogger.gnssIn
     }
 
     connections UsRecord {

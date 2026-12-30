@@ -59,4 +59,10 @@ module UsMcu {
     """
   }
 
+  # ---------------------------------------------------------------- GNSS（docs/hardware/PINMAP.md）
+  @ 上下級共用的 GNSS 真驅動；UART1 GPIO17（TX→GNSS RX）、GPIO18（RX←GNSS TX）
+  @ 型號暫沿用 TEL0157；各級最終型號 TBD，待 Edward 決定。
+  @ Linux SIL：真驅動沒有硬體 UART，只接受 uartRecv 注入（本拓樸未接 uartRecv）。
+  instance gnssDriver: Components.GnssDriver base id 0x5000
+
 }

@@ -8,7 +8,7 @@ US 飛控 MCU（獨立板）。**不含控制律**：不安裝 Controller、Actu
 | 群組 | 成員 |
 |---|---|
 | rg1kHz | `flightMode`（role US）→ `platform`（最後，踢狗） |
-| rg100Hz | `usMpu6050` → `sdLogger`（flush；寫入在 schedIn，輸入埠只進佇列、不擋 100 Hz） |
+| rg100Hz | `usMpu6050` → `sdLogger`（flush；寫入在 schedIn，輸入埠只進佇列、不擋 100 Hz）→ `gnssDriver` |
 | rg1Hz | tlmSend、fileDownlink、systemResources、comQueue、aggregator、cmdDisp、health、commsBufferManager、`usDht22`（元件規範：偶數 tick 觸發、下一 tick 解碼，每 2 s 一筆；不可接 rg100Hz） |
 
 ## 實例與 Base ID
@@ -19,6 +19,7 @@ US 飛控 MCU（獨立板）。**不含控制律**：不安裝 Controller、Actu
 | platform | Mcu.Platform | 0x1000 |
 | flightMode | Mcu.FlightMode（`setDeploymentRole(US)`） | 0x1400 |
 | nvFlags | Components.NvFlags（RamNvStore） | 0x6100 |
+| gnssDriver | Components.GnssDriver（暫沿用 TEL0157，型號 TBD） | 0x5000 |
 | usMpu6050 | Components.UsMpu6050Sim（真機換 UsMpu6050 0x4200） | 0x4280 |
 | usDht22 | Components.UsDht22Sim（真機換 UsDht22 0x4300） | 0x4380 |
 | sdLogger | Components.SdLoggerSim（真機換 SdLogger 0x2000；CARD_ROLE=US_LOG） | 0x2080 |
@@ -27,6 +28,8 @@ US 飛控 MCU（獨立板）。**不含控制律**：不安裝 Controller、Actu
 SIL 開機在 `loadParameters()` 之後自動 `sdLogger.startLogging(US_LOG)`（飛行紀錄器，不靠 GDS 下 START）。
 
 ## SIL 實跑結果（3 s）
+
+以下為加入 GNSS 之前的既有紀錄。
 ```
 SdLoggerSim READY
 FlightMode 中止指令來源 PIL 接（FM-04）            ← FM-20 已填（Issue #81，管線清空後重算）；SIL 是 POWER_ON，不走重啟恢復
@@ -46,3 +49,16 @@ SIL 預設 MPU 讀值是靜置（accel Z＝2048 LSB＝1 g、gyro＝0），所以
 | gimbalServoDriver（0x3200） | Servo 組模組找不到自己的標頭（issue） |
 | 上級開傘驅動 | 沒有元件（FM-IN-7） |
 | 相機不併入本部署（見 `Deployments/UsCam`） | — |
+| `gnssDriver.fixOut[0]` → 遙測 | 未接線；UsMcu 沒有自訂 `tlmSend`，上級無線下行鏈待 Edward 決定 |
+| GNSS 實機部署 | 已有 ESP32-S3 UART1 程式，尚未實機驗證；MCU 的 ESP32 平台部署尚未完成 |
+
+## GNSS（ESP32-S3）
+
+依 `docs/hardware/PINMAP.md`：UART1，GPIO17 為 MCU TX → GNSS RX，GPIO18 為 MCU RX ← GNSS TX；9600、8N1，無流量控制。
+`gnssDriver`（`0x5000`，與 DsMcu 相同；兩個部署各自有獨立的 ID 空間）掛在 `rg100Hz.RateGroupMemberOut[2]`。
+- **`fixOut[0]`（遙測）：未接線。**
+- **`fixOut[1]`（紀錄）：`sdLogger.gnssIn`**，接既有的 `SdLoggerSim`。`gnssDriver` 排在 `sdLogger` 之後，所以 `sdLogger` 於下一拍寫入收到的定位。
+- 沒有接任何估態或控制元件。
+
+型號暫沿用 TEL0157，最終型號 TBD。Linux SIL 不會自行產生 GNSS 定位，未注入資料時 `SELFTEST_TIMEOUT_S` 到時 GNSS 會進入 `FAULT`，不影響其他元件。
+詳見 [`Components/Gnss/GnssDriver/README.md`](../../Components/Gnss/GnssDriver/README.md)。

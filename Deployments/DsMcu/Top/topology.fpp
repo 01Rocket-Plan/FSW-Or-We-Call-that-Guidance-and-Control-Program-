@@ -35,6 +35,7 @@ module DsMcu {
     instance nvFlags
 
     instance tlmSend
+    instance gnssDriver
     instance comQueue
     instance framer
     instance linkDriver
@@ -92,6 +93,8 @@ module DsMcu {
       rg100Hz.RateGroupMemberOut[1] -> tlmSend.run
       rg100Hz.RateGroupMemberOut[2] -> comQueue.run
       rg100Hz.RateGroupMemberOut[3] -> linkDriver.run
+      # GNSS 加在既有成員之後，保留原本的速率群組埠編號。
+      rg100Hz.RateGroupMemberOut[4] -> gnssDriver.schedIn
 
       # 1 Hz
       rateGroupDriver.CycleOut[Ports_RateGroups.rg1Hz] -> rg1Hz.CycleIn
@@ -136,6 +139,11 @@ module DsMcu {
       #   flightMode.modeOut[2..] → umbilicalLink／sdLogger（tlmSend 的頻道輸入 tlmIn 埠還沒有，見 WirelessDownlink）
       #   umbilicalLink.padStatusOut → flightMode.padStatusIn（FM-03 架安檢；UmbilicalLink 外殼還沒寫，#37-3）
     }
+
+    # ------------------------------------------------------------ GNSS（C6）
+    # fixOut[0]（遙測）與 fixOut[1]（紀錄）本次都不接線。
+    # DsMcu 的 tlmSend 尚無 GNSS 輸入（Issue #87），也尚無 sdLogger。
+    # 驅動會略過未接線的輸出；絕不接 estimator。
 
     # ------------------------------------------------------------ 無線下行鏈（Issue #60）
     connections WirelessDownlink {

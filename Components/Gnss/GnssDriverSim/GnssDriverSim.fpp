@@ -12,7 +12,9 @@ module Components {
     @ 速率組 tick（rg100Hz）；內部分頻＋先 advance(dt) 再生產 NMEA 再 tick Core
     sync input port schedIn: Svc.Sched
     @ GnssFix v0.2 → tlmSend / sdLogger only
-    output port fixOut: RocketTypes.GnssData
+    # [0] 預留給遙測，[1] 預留給 SD 紀錄；F´ 單一輸出埠只能接一個目的地，故用兩個索引。
+    # 目前只有 UsMcu 的 [1] 接到 sdLogger.gnssIn，其餘皆未接線。
+    output port fixOut: [2] RocketTypes.GnssData
 
     time get port timeCaller
     param get port prmGetOut

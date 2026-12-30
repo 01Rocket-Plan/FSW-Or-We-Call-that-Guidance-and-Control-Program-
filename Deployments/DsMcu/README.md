@@ -16,7 +16,7 @@ tools/sil/build_mcu_sil.sh --run 3              # 建 DsMcu＋UsMcu，各跑 3 �
 | 群組 | 成員（依序） |
 |---|---|
 | **rg1kHz** | `silImuFeed` → `estimator` → `flightMode` → `controller` → `actuatorMgr` → `platform`（最後，踢狗） |
-| rg100Hz（Core 0） | `baroDriverSim` → `tlmSend` → `comQueue` → `rfDriverSim`（無線下行鏈，Issue #60） |
+| rg100Hz（Core 0） | `baroDriverSim` → `tlmSend` → `comQueue` → `rfDriverSim`（無線下行鏈，Issue #60）→ `gnssDriver` |
 | rg1Hz | `CdhCore.tlmSend`、`FileHandling.fileDownlink`、systemResources、`ComCcsds.comQueue`、`ComCcsds.aggregator`、`CdhCore.cmdDisp`、`CdhCore.health`、`ComCcsds.commsBufferManager`（這裡的 comQueue 是 F´ ComCcsds 子拓樸的實例，不是 rg100Hz 無線下行鏈的 `comQueue`；tlmSend 同理是 CdhCore 的） |
 
 1 kHz 的順序就是資料流：IMU 先出樣本 → 估態 → 模式（用這拍的估態）→ 控制（用這拍的模式）→ 作動 → 踢狗。
@@ -55,6 +55,7 @@ tlmSend ─pktOut[0..3]（P1..P4）─► comQueue.comIn[1..4] ─buffOut─► 
 | flightMode | Mcu.FlightMode（role DS） | 0x1400 |
 | baroDriverSim | Components.BaroDriverSim | 0x4180 |
 | nvFlags | Components.NvFlags（RamNvStore） | 0x6100 |
+| gnssDriver | Components.GnssDriver（暫沿用 TEL0157，型號 TBD） | 0x5000 |
 | tlmSend | Components.TlmSend | 0x8000 |
 | framer | Components.Framer | 0x8100 |
 | comQueue | Components.ComQueue | 0x8200 |
@@ -62,6 +63,8 @@ tlmSend ─pktOut[0..3]（P1..P4）─► comQueue.comIn[1..4] ─buffOut─► 
 | CdhCore／ComCcsds／FileHandling | F´ 子拓樸 | 0x01000000／0x02000000／0x05000000 |
 
 ## SIL 實跑結果（3 s）
+
+以下為加入 GNSS 之前的既有紀錄。
 ```
 BaroDriverSim OFF → INIT → SELFTEST → READY
 FlightMode 中止指令來源 PIL 接（FM-04）            ← FM-20 已填（Issue #81，管線清空後重算）；SIL 是 POWER_ON，不走重啟恢復
@@ -80,4 +83,15 @@ Estimator 墊上對準完成 tilt_rad=0.000000       ← 約開機後 0.6 s（0.
 | `flightMode.modeOut[2..] → umbilicalLink、sdLogger` | UmbilicalLink 外殼還沒寫；SdLogger 可以，下一輪接 |
 | tlmSend 頻道輸入（tlmIn）、`comQueue.comIn[0]` ← P0 事件來源 | tlmSend 還沒有 tlmIn 埠；P0 事件來源（flightMode／uplinkAuth…）還沒有輸出埠 |
 | 上行：`rfDriverSim.dataOut → deframer → uplinkAuth` | deframer 還沒有、UplinkAuth 外殼還沒寫 |
-| `gnssDriver`、`sdLogger` | 各組模組還沒接進 DsMcu（下一輪） |
+| `sdLogger` | 紀錄組後續接入 |
+| `gnssDriver.fixOut[0]`、`gnssDriver.fixOut[1]` | 皆未接線：`tlmSend` 尚無 GNSS 輸入（Issue #87），DsMcu 尚無 `sdLogger` |
+| GNSS 實機部署 | 已有 ESP32-S3 UART1 程式，尚未實機驗證；MCU 的 ESP32 平台部署尚未完成 |
+
+## GNSS（ESP32-S3）
+
+依 `docs/hardware/PINMAP.md`：UART1，GPIO17 為 MCU TX → GNSS RX，GPIO18 為 MCU RX ← GNSS TX；9600、8N1，無流量控制。
+`gnssDriver`（`0x5000`）掛在 `rg100Hz.RateGroupMemberOut[4]`。
+**`fixOut[0]`（遙測）未接線；`fixOut[1]`（紀錄）未接線。** 也沒有接 `estimator`。
+型號暫沿用 TEL0157，最終型號 TBD。Issue #87 的 P0 與 `tlmIn` 未變更。
+Linux SIL 不會自行產生 GNSS 定位，未注入資料時 `SELFTEST_TIMEOUT_S` 到時 GNSS 會進入 `FAULT`，不影響其他元件。
+詳見 [`Components/Gnss/GnssDriver/README.md`](../../Components/Gnss/GnssDriver/README.md)。
