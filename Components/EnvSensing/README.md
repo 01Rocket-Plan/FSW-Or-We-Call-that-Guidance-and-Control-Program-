@@ -4,6 +4,8 @@
 
 **這次只新增腳位常數並設定 DHT22 的預設腳位。** 原有 main 沒有定義這些實體腳位，也沒有實際初始化 I2C 的程式；DsMcu 與 UsMcu 仍是使用模擬元件的 Linux SIL。新增的 I2C 常數目前沒有任何程式讀取，要等之後的實體匯流排驅動和 ESP32-S3 部署接上才會生效。
 
+`Dht22RmtEsp32` 目前也還沒接進 UsMcu 部署；預設 GPIO5 只會在之後的實體部署建立此後端且未明確指定腳位時使用。
+
 ## 腳位與匯流排設定
 
 | 項目 | 原值（main `fad283e`） | 新值 |
@@ -20,7 +22,7 @@
 - DsMcu 的 GPIO5 是尾翼舵機，DHT22 只接在 UsMcu。
 - 明確傳給 `Dht22RmtEsp32` 建構子的腳位仍會覆蓋預設值。
 - `Dht22RmtEsp32.cpp` 未改：RMT TX 維持開汲極與 loop back（資料線需外部上拉），起始低脈衝 1.1 ms。對照 ESP-IDF v5.1 與 v5.4.1 的 RMT 接收程式，RX 的 64 symbols 符合「偶數且不少於每通道大小」的要求；ESP32-S3 每通道 48 symbols，驅動會向上取整使用 2 個通道的記憶體（96 symbols）。
-- 已搜尋 EnvSensing 內舊腳位與舊平台的假設，沒有發現與 PINMAP 衝突的實體腳位。`UsDht22/Dht22Core.hpp`、`UsDht22/UsDht22.fpp`、`UsDht22/UsDht22.hpp` 註解仍泛稱「ESP32」，未改；它們沒有指定不相容的設定。
+- 已搜尋 EnvSensing 內舊腳位與舊平台的假設，沒有發現與 PINMAP 衝突的實體腳位。`UsDht22/Dht22Core.hpp` 與 `UsDht22/UsDht22.hpp` 的註解已由泛稱「ESP32」改為「UsMcu ESP32-S3」。`UsDht22/UsDht22.fpp` 的註解仍泛稱「ESP32」，因為本次不修改任何 FPP 檔；該註解沒有指定不相容的設定。
 - BME680 與 DHT22 都已在 main 上，沒有合併其他分支。
 
 ## I2C 位址檢查
@@ -45,7 +47,7 @@
 
 各檔的 Sim 元件對應上述驅動。`Bus/EnvSensingBus.fpp` 只定義抽象匯流排埠，沒有宣告硬體型號。FPP 沒有宣告 LSM6DSO，也沒有宣告 MCU 型號；ESP32-S3 寫在本次的 C++ 常數與文件中。
 
-## 本次變更的檔案（共 8 個）
+## 本次變更的檔案（共 10 個）
 
 路徑相對於 repo 根目錄。
 
@@ -59,12 +61,14 @@
 | `Components/EnvSensing/BaroDriver/README.md` | 新增 ESP32-S3 腳位說明（DS BME680）；原有的狀態描述未改 |
 | `Components/EnvSensing/UsMpu6050/README.md` | 新增 ESP32-S3 腳位說明（US MPU6050） |
 | `Components/EnvSensing/UsDht22/README.md` | 新增 ESP32-S3 腳位說明；RMT 後端描述由 ESP32 改為 ESP32-S3 |
+| `Components/EnvSensing/UsDht22/Dht22Core.hpp` | 僅修改註解：ESP32 → UsMcu ESP32-S3 |
+| `Components/EnvSensing/UsDht22/UsDht22.hpp` | 僅修改註解：ESP32 → UsMcu ESP32-S3 |
 
 未修改 `Deployments/`：DsMcu 與 UsMcu 目前沒有環境感測的實體腳位或匯流排設定可改。
 
 ## 驗證
 
-在 repo 根目錄執行：
+以下是環境感測組在修改上述兩處 C++ 註解之前，於 repo 根目錄執行的自測：
 
 | 指令 | 結果 |
 |---|---|
@@ -75,9 +79,16 @@
 
 既有的四支主機測試只輸出整體通過與否，沒有輸出個別檢查項的數量。F´ 建置是主機版，不會編譯 ESP32 專用的 RMT 程式，也不會讀取新增的常數檔；這些由上述暫存測試涵蓋。
 
+### 首席複驗
+
+首席在上述兩處 C++ 註解修改後，重新執行兩支主機測試腳本，共 4 支主機測試通過、0 warning。另外執行完整驗證：
+
+`bash tools/verify/fprime_verify.sh --ut --run 3`
+
+結果：F´ v4.4.1 整個 repo 266 個 target 建置成功，編譯 0 warning；F´ 單元測試 12/12 通過；DsCam、DsMcu、PadMcu、UsCam、UsMcu 共 5 個 SIL 各執行 3 秒正常。單元測試的 CMake 設定階段有 F´ 框架本身的 4 則提示／警告（3 則 GoogleTest 棄用警告，1 則 FileWorkerTestNominal 實作警告）。
+
 ## 未驗證
 
 - 沒有做任何實機測試。
 - 沒有用 ESP-IDF 交叉編譯 ESP32-S3 韌體。
-- 沒有跑 F´ 的 `--ut`、整個 repo 的建置或 `--run` 模擬。
 - 還沒實作實體 I2C 匯流排，也還沒把真實感測器接進 DsMcu／UsMcu 部署；兩級 CamLink 位址仍未定。
