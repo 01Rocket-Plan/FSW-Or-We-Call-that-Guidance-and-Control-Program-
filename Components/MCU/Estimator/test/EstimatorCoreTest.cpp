@@ -445,6 +445,125 @@ static void testRecoveryFlush() {
   }
 }
 
+// Issue #81：現行規格是恢復清空後保留水平速度，不清零。
+static void prepareFlying(Sim& s, const float f[3], const float w[3]) {
+  const float f0[3] = {G, 0, 0};
+  const float w0[3] = {0, 0, 0};
+  s.est.setOnPad(true);
+  s.pad(1.0, f0, w0);
+  s.est.setOnPad(false);
+  for (int k = 0; k < 200; ++k) s.tick(f, w);
+}
+
+static void recoverEstimator(Sim& s, bool clear) {
+  s.est.flushStale();
+  if (clear) s.est.clearAccumulators();
+}
+
+static void testRecoveryKeepsHorizontalVelocity() {
+  std::printf("ST-EST-FM20-KEEP-HORIZONTAL（Issue #81）\n");
+  const float w0[3] = {0, 0, 0};
+  const float f[3] = {G, 2.0f, -3.0f};
+  for (int mode = 0; mode < 2; ++mode) {
+    Sim s;
+    prepareFlying(s, f, w0);
+    float R[3][3];
+    EstimatorCore::quatToR(s.out.q_wxyz, R);
+    const float aE = R[0][0] * f[0] + R[0][1] * f[1] + R[0][2] * f[2];
+    const float aN = R[1][0] * f[0] + R[1][1] * f[1] + R[1][2] * f[2];
+    const float e0 = s.out.vel_enu_mps[0];
+    const float n0 = s.out.vel_enu_mps[1];
+    CHECK(std::fabs(e0) > 0.1f && std::fabs(n0) > 0.1f && std::fabs(e0 - n0) > 0.1f,
+          "前提：飛行中 E、N 速度都非零且不同");
+
+    recoverEstimator(s, mode == 1);
+    s.tick(f, w0, false, 0, false);
+    CHECK(!s.out.imuValid, "清空後尚無新樣本");
+    CHECK(s.out.vel_enu_mps[0] == e0, "恢復清空後保留 m_vE");
+    CHECK(s.out.vel_enu_mps[1] == n0, "恢復清空後保留 m_vN");
+
+    s.t += 0.100;
+    s.tick(f, w0);
+    CHECK(s.out.vel_enu_mps[0] == e0 && s.out.vel_enu_mps[1] == n0, "恢復後第一筆仍保留 E、N 速度");
+    s.tick(f, w0);
+    CHECK(std::fabs(s.out.vel_enu_mps[0] - (e0 + aE * 0.001f)) < 1e-5f, "m_vE 從原值繼續積分");
+    CHECK(std::fabs(s.out.vel_enu_mps[1] - (n0 + aN * 0.001f)) < 1e-5f, "m_vN 從原值繼續積分");
+  }
+}
+
+static void testRecoveryClearsImuGap() {
+  std::printf("ST-EST-FM20-CLEAR-DT（Issue #81）\n");
+  const float w0[3] = {0, 0, 0};
+  const float fPrev[3] = {G, 0, 0};
+  const float f[3] = {G + 4.0f, 2.0f, -3.0f};
+  const float w[3] = {0, 0.5f, 0};
+  // 中斷 0、2、100 ms；另測第一筆新樣本沿用中斷前的 seq。
+  const int gaps[3] = {0, 2, 100};
+  for (int mode = 0; mode < 2; ++mode) {
+    for (int g = 0; g < 3; ++g) {
+      for (int sameSeq = 0; sameSeq < 2; ++sameSeq) {
+        Sim s;
+        prepareFlying(s, fPrev, w0);
+        float R[3][3];
+        EstimatorCore::quatToR(s.out.q_wxyz, R);
+        const StateOutC before = s.out;
+        recoverEstimator(s, mode == 1);
+        for (int k = 0; k < gaps[g]; ++k) s.tick(f, w0, false, 0, false);
+
+        if (sameSeq) {
+          // 驅動重開後序號可能重複：中斷前記錄必須已清掉，仍接受這一筆。
+          ImuIn im;
+          s.t += DT;
+          im.t_s = s.t;
+          im.seq = s.imuSeq;
+          im.valid = true;
+          for (int i = 0; i < 3; ++i) {
+            im.acc_mps2[i] = f[i];
+            im.gyro_rads[i] = w[i];
+          }
+          s.est.pushImu(im);
+          s.est.step(s.t, s.out);
+        } else {
+          s.tick(f, w);
+        }
+        CHECK(s.out.imuValid, "恢復後第一筆新樣本立即被接受");
+        bool qSame = true;
+        for (int i = 0; i < 4; ++i) qSame = qSame && s.out.q_wxyz[i] == before.q_wxyz[i];
+        CHECK(qSame, "恢復後第一筆不跨中斷積分姿態");
+        for (int i = 0; i < 3; ++i)
+          CHECK(s.out.vel_enu_mps[i] == before.vel_enu_mps[i], "恢復後第一筆不跨中斷積分速度");
+        CHECK(s.out.alt_m == before.alt_m, "恢復後第一筆不跨中斷積分高度");
+
+        s.tick(f, w);
+        CHECK(std::fabs(s.out.tilt_rad - 0.0005f) < 1e-5f, "恢復後第二筆只積分相鄰兩筆的 1 ms（姿態）");
+        for (int row = 0; row < 3; ++row) {
+          const float a = R[row][0] * f[0] + R[row][1] * f[1] + R[row][2] * f[2] - (row == 2 ? G : 0.0f);
+          CHECK(std::fabs(s.out.vel_enu_mps[row] - (before.vel_enu_mps[row] + a * 0.001f)) < 1e-5f,
+                "恢復後第二筆只積分相鄰兩筆的 1 ms（速度）");
+        }
+        CHECK(std::fabs(s.out.alt_m - (before.alt_m + before.vel_enu_mps[2] * 0.001f)) < 1e-4f,
+              "恢復後第二筆高度恢復積分");
+      }
+    }
+  }
+
+  // 墊上：第一筆 dt=0 → 零偏追蹤也不跨中斷；第二筆恢復追蹤。
+  {
+    Sim s;
+    s.est.setOnPad(true);
+    s.pad(1.0, fPrev, w0);
+    const float wPad[3] = {0.01f, 0, 0};
+    const float b0 = s.est.diag().gyroBias_rads[0];
+    recoverEstimator(s, true);
+    s.t += 0.100;
+    s.tick(fPrev, wPad);
+    CHECK(s.est.diag().gyroBias_rads[0] == b0, "恢復後第一筆不更新零偏追蹤");
+    s.tick(fPrev, wPad);
+    CHECK(std::fabs(s.est.diag().gyroBias_rads[0] - (b0 + (0.001f / 2.0f) * (0.01f - b0))) < 1e-8f,
+          "恢復後第二筆依 1 ms 恢復零偏追蹤");
+  }
+}
+
 int main() {
   testPadAlign();
   testTiltAlign();
@@ -456,6 +575,8 @@ int main() {
   testMedianWindow();
   testGyroMedianIntegration();
   testRecoveryFlush();
+  testRecoveryKeepsHorizontalVelocity();
+  testRecoveryClearsImuGap();
   if (g_fail) {
     std::printf("EstimatorCore: FAIL (%d)\n", g_fail);
     return 1;
