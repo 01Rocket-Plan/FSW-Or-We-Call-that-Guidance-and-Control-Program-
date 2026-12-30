@@ -12,7 +12,8 @@
 //
 // 分離路：
 //   FlightMode 的 SepCmd（valid、seq 新）→ 轉給 SepServoDriver。
-//   sepStagger_s > 0 時依位元順序一顆一顆放（SSS §10「三顆 MG996R 錯開 Δ ms」）。
+//   分離硬體是 2×MG92B 左右各一（PINMAP §1）：只看 bit0 = SEP_L、bit1 = SEP_R（0x03），
+//   兩顆同一拍一起轉出，沒有錯開。FlightMode 仍送 0x07（不改 FlightMode），多的 bit2 在這裡遮掉。
 //   欠壓**不**擋分離（gates：欠壓 → 舵中立、分離不鎖）。fire-once 由 SepServoDriver＋NvFlags 管。
 // ======================================================================
 #ifndef COMPONENTS_MCU_ACTUATORMGR_ACTUATORMGRCORE_HPP
@@ -23,6 +24,7 @@
 namespace Mcu {
 
 constexpr int kFinCount = 4;
+constexpr uint8_t kSepBits = 0x03;  //!< 分離通道：bit0 = SEP_L，bit1 = SEP_R（2×MG92B）
 
 struct ActuatorMgrParams {
   uint16_t neutral_us = 1500;       //!< SG90_NEUTRAL_US
@@ -36,7 +38,6 @@ struct ActuatorMgrParams {
   float rateMax_rads = 10.47f;      //!< SG90 約 0.1 s/60°（4.8 V 規格書）
   float finStale_s = 0.020f;        //!< FinCmd 多舊就鎖中位
   uint8_t uvLockLevel = 2;          //!< RocketTypes.UvState 數值；≥ 此值鎖中位（2 = UV_SHED）
-  float sepStagger_s = 0.0f;        //!< 分離通道錯開時間；0 = 同時
   float dtMax_s = 0.005f;
 };
 
@@ -97,7 +98,7 @@ class ActuatorMgrCore {
   void step(double now_s, ServoOut& servo, SepOut& sep);
 
   //! [FM-20 重啟恢復，Issue #81] 舵機回中、丟掉過期的舵機命令與速率限制狀態（尾翼路）。
-  //! 下一拍鎖中位（NO_CMD），之後等新的 FinCmd。**不碰分離路**：待送分離遮罩、SepCmd 序號、錯開計時都原樣。
+  //! 下一拍鎖中位（NO_CMD），之後等新的 FinCmd。**不碰分離路**：待送分離遮罩、SepCmd 序號都原樣。
   void flushServoStale() {
     m_fin = FinIn();
     m_haveFin = false;
@@ -125,7 +126,6 @@ class ActuatorMgrCore {
   bool m_haveSepSeq = false;
   uint32_t m_lastSepSeq = 0;
   uint8_t m_sepPending = 0;
-  double m_sepNext_s = 0.0;
   uint32_t m_sepOutSeq = 0;
   uint32_t m_sepDrop = 0;
 };

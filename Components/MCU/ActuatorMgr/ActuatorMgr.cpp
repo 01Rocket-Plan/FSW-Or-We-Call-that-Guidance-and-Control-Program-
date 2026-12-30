@@ -45,7 +45,6 @@ void ActuatorMgr::loadParams() {
   p.rateMax_rads = this->paramGet_rateMax_rads(v);
   p.finStale_s = this->paramGet_finStale_s(v);
   p.uvLockLevel = static_cast<uint8_t>(this->paramGet_uvLockLevel(v).e);
-  p.sepStagger_s = this->paramGet_sepStagger_s(v);
   m_core.setParams(p);
 }
 
