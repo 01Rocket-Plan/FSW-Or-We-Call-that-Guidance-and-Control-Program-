@@ -31,14 +31,14 @@
 
 ## ESP32-S3 平台腳位表（M1）
 
-兩級 MCU 都是 **ESP32-S3-WROOM-1-N8R8**（開發板 ESP32-S3-DevKitC-1-N8R8）。腳位以 `docs/hardware/PINMAP.md`（main `fad283e`）§2～§4 為準，**全部集中在 `Esp32S3Pins.hpp` 一個檔**，各組驅動引用具名常數，不要自己寫 GPIO 數字。
+兩級 MCU 都是 **ESP32-S3-WROOM-1-N8R8**（開發板 ESP32-S3-DevKitC-1-N8R8）。腳位以 `docs/hardware/PINMAP.md`（main `fad283e`）§2～§4 為準，**全部集中在 `Esp32S3Pins.hpp` 一個檔**，後續各組驅動應統一引用這裡的具名常數，不要自己寫 GPIO 數字。目前各組仍有各自的腳位定義，見下方「還沒接上的地方」。
 
 ### 這次改了什麼
 | 檔案 | 改動 |
 |---|---|
 | `Esp32S3Pins.hpp`（新增） | header-only、純 C++14、不含 ESP-IDF／F´。`Mcu::Esp32S3::Ds`（下級）與 `Mcu::Esp32S3::Us`（上級）兩張 `constexpr` 表；另有保留腳 `kConsoleUart0Tx/Rx`（43／44）、`kUsbDm/Dp`（19／20） |
 | `Platform.cpp` | 只多一行 `#include "Esp32S3Pins.hpp"`，讓表內的編譯期檢查跟著 Platform 一起編；踢狗、迴圈監測、重開機原因的程式沒動 |
-| `Deployments/DsMcu/Top/CMakeLists.txt`、`Deployments/UsMcu/Top/CMakeLists.txt` | 各自定義 `MCU_ESP32S3_STAGE_DS=1`／`MCU_ESP32S3_STAGE_US=1`（編譯期選級） |
+| `Deployments/DsMcu/Top/CMakeLists.txt`、`Deployments/UsMcu/Top/CMakeLists.txt` | 各自定義 `MCU_ESP32S3_STAGE_DS=1`／`MCU_ESP32S3_STAGE_US=1`（編譯期選級，會傳給連結該 Top 模組的部署）。共用元件不定義這兩個巨集 |
 | `Deployments/DsMcu/Top/DsMcuTopology.cpp`、`Deployments/UsMcu/Top/UsMcuTopology.cpp` | 各多 include 腳位表，並用 `static_assert` 確認選到自己那一級的表。拓樸連線、速率群組、初始化順序都沒動 |
 | `test/Esp32S3PinsTest.cpp`（新增）、`run_host_tests.sh` | 腳位表主機測試；腳本會以「不選級／選 DsMcu／選 UsMcu」三種方式各編一次、各跑一次 |
 
@@ -75,8 +75,13 @@
 PINMAP 兩級的分配都沒有用到禁用腳，本次沒有改任何腳位值。
 
 ### 還沒接上的地方（其他組，本次沒改）
-- 伺服組 `Components/Servo/Pwm/ServoPwmPins.hpp` 仍是舊草案：尾翼 `{25, 26, 27, 14}`、分離 `{32, 33, 13}`（3 路）、雲台 `{25, 26}`。PINMAP §9 把這些列給伺服組的工作包；伺服驅動之後應改讀本表（`Ds::kTail`、`Ds::kSep`、`Us::kUsChute`）。
-- 環境感測、GNSS、紀錄、電源、相機各組的 ESP32 匯流排驅動目前還沒有寫死腳位（DHT22 的 GPIO 由建構子傳入；相機 I2C 腳位是 0xFF placeholder）。之後接實體驅動時請引用本表。
+本檔是後續統一使用的平台腳位表，但目前的驅動還沒有改讀本表。伺服組、環境感測組和 GNSS 組的待合併分支各自定義了腳位表，所以**暫時會有重複的定義**；在後續 PR 把各組改成引用 `Esp32S3Pins.hpp` 之前，這些重複定義必須保持一致。
+
+- 伺服組 `Components/Servo/Pwm/ServoPwmPins.hpp`：PR #95 已改為尾翼 GPIO4～7（LEDC ch 0～3）、分離 GPIO15／16（LEDC ch 4～5），與本表一致；PR #95 仍保留已取消的舊雲台常數（GPIO25／26），待伺服組 S2 移除。合併 #95 之前的 main 仍是舊草案（尾翼 `{25, 26, 27, 14}`、分離 `{32, 33, 13}`）。伺服驅動之後應改讀本表（`Ds::kTail`、`Ds::kSep`、`Us::kUsChute`）。
+- 環境感測組 `Components/EnvSensing/Bus/EnvSensingPins.hpp`（PR #94）：兩級 I2C0 為 GPIO8／9，上級 DHT22 為 GPIO5，與本表一致。
+- GNSS 組 `Components/Gnss/GnssDriver/GnssPins.hpp`（PR #98）：兩級 UART1 皆為 GPIO17（TX）／GPIO18（RX），與本表一致。
+- 本 PR 不加入上述各組腳位表的交叉 `static_assert`，避免本 PR 依賴其他尚未合併的 PR；各組整合或改引用本表時再補上。
+- 紀錄、電源、相機之後接實體驅動時，也請引用本表。臍帶 UART2（下級 GPIO47／48）只是預留，本 PR 沒有初始化這些腳位，Linux SIL 也不操作硬體 GPIO。
 - `Esp32PlatformHal`、雙核分配、`esp_timer` 等 ESP32 實體層仍未做（見下節）。
 
 ## SilImuFeed（SIL 佔位）
