@@ -1,6 +1,6 @@
 # 01RocketPlan 飛控軟體（F´）
 
-兩級模型火箭（100 m 構型，Ø80×1100 mm）的 F´ 飛控。同一份元件庫、五份部署：DS／US 各一顆 MCU，相機各自獨立板，發射架一塊板（不上箭）。
+兩級模型火箭（100 m 構型，外徑 90 mm×長 1.1 m）的 F´ 飛控。同一份元件庫、五份部署：DS／US 各一顆 MCU，相機各自獨立板，發射架一塊板（不上箭）。
 
 > **⚠️ 交差規則（Edward，2026-11-10）：禁止拿 stub 當最終 PR 結果。** 所有最終 PR 都必須用真 F´（`lib/fprime` v4.4.1）建置通過才能上傳：`tools/verify/fprime_verify.sh`。詳見 [`docs/REAL_FPRIME_VERIFICATION.md`](docs/REAL_FPRIME_VERIFICATION.md)。
 
@@ -8,8 +8,29 @@
 - `RocketTypes/`：共用型別與埠（介面合約 v0.1）
 - `Components/<組>/<元件>/`：各組元件
 - `Deployments/DsMcu`、`Deployments/UsMcu`、`Deployments/DsCam`、`Deployments/UsCam`、`Deployments/PadMcu`
-- `docs/`：協作規則（CONTRIBUTING.md）、慣例（conventions.md）、交差檢驗規則（REAL_FPRIME_VERIFICATION.md）
+- `docs/`：協作規則（CONTRIBUTING.md）、慣例（conventions.md）、交差檢驗規則（REAL_FPRIME_VERIFICATION.md）、硬體基準與全箭腳位表（hardware/PINMAP.md）
 - `tools/verify/`：真 F´ 建置檢驗腳本
+
+## 硬體基準（2026-12-30 定案）
+
+腳位、匯流排、PWM 通道、電源草圖、WiFi 節點表與 TBD 清單見 [`docs/hardware/PINMAP.md`](docs/hardware/PINMAP.md)。**本次只更新文件與本 README，程式仍是舊硬體的寫法**，各組要改的地方列在 PINMAP §9。
+
+| 項目 | 定案硬體 | 程式現況 |
+|---|---|---|
+| 箭體 | 外徑 90 mm，長 1.1 m；發動機 CTI Pro24-3G 外殼、74F85 藥柱 | 本 README 原寫 Ø80，已更正 |
+| DS／US 飛控 MCU | 都用 ESP32-S3（ESP32-S3-DevKitC-1-N8R8；正式硬體為自製 PCB，模組 ESP32-S3-WROOM-1-N8R8） | 只有 Linux SIL，ESP32 版未做 |
+| 箭地鏈路 | **WiFi 主鏈**（地面 AP＋固定 IP STA、UDP）；LoRa、BLE 保留為可選備用 | `LINK_PHY` 預設 `WIFI`；LoRa／BLE 驅動保留可選 |
+| WiFi 節點 | 4 個：DsMcu、UsMcu、DsCam、UsCam（上級相機 XIAO ESP32S3 也連 WiFi） | 節點表暫定 3 個（.11／.12／.13）；UsCam 的 .14／4214 是 PINMAP 的提議 |
+| 尾翼舵機 | 4×SG90（下級尾段） | SG90 ×4，一致 |
+| 級間分離 | 2×MG92B，左右各一，分離時往外轉 5～10°；控制方式照舊設定 | 仍寫 MG996R ×3，**待伺服組改** |
+| 下級降落傘 | 無作動器，分離時由脆弱繩扯出 | FlightMode 仍會發下級開傘指令，沒有硬體接收端（不改 FlightMode） |
+| 上級降落傘 | 1×SG90，依計時器開傘 | 尚無上級開傘驅動 |
+| 上級雲台 | 取消 | 仍有雲台 2×SG90 的定義，**待移除** |
+| GNSS | 保留，PCB 上，UART | `GnssDriver`（TEL0157），尚未接線 |
+| 下級相機 | ESP32-CAM，尾端外掛 | 一致 |
+| 上級相機 | XIAO ESP32S3，上級底部朝下 | 仍寫 OV7670，**待相機組改** |
+| 電源 | 下級 4×AA（應為鹼性，未確認）；上級 AAA 電池座；可加小型穩壓；欠壓門檻待電源組定 | `PowerMonitor` 門檻預設 0.0 |
+| 箭對架 UART、夾持槽、發射架 | 尚未設計 | DsMcu 預留一組 UART（TBD） |
 
 ## 部署分工與建置狀態
 建置狀態＝用真 F´（`lib/fprime` v4.4.1）在 Linux 建得起來、SIL 跑得動（`bash tools/verify/fprime_verify.sh --ut --run 3`）。ESP32 版（PIL）五份都還沒做。
@@ -19,7 +40,7 @@
 | DsMcu | DS 飛控 MCU | 有（Controller／ActuatorMgr／ServoDriver） | ✅ Linux SIL | 1 kHz 即時鏈；級間分離判斷與分離舵機 |
 | UsMcu | US 飛控 MCU | **無** | ✅ Linux SIL | 感測、紀錄、上級傘；感測驅動待接 |
 | DsCam | ESP32-CAM | — | ✅ Linux SIL | 不併入 DsMcu；Sim 不產生像素 |
-| UsCam | OV7670 自有板 | — | ✅ Linux SIL | 不併入 UsMcu |
+| UsCam | XIAO ESP32S3（硬體定案；部署程式仍是 OV7670） | — | ✅ Linux SIL | 不併入 UsMcu |
 | PadMcu | 發射架 ESP32 | — | ✅ Linux SIL | 不上箭；發射許可互鎖、點火、夾持（Issue #24）；驗證器與 I/O 驅動未接 → 停在 SAFE |
 
 ## 重要程式路徑索引
@@ -79,7 +100,7 @@
 | 下行優先級 P0～P4 | [`ComQueue/README.md` 分層表](Components/Wireless/ComQueue/README.md)、[`ComQueueCore.hpp` `ComPriority`](Components/Wireless/ComQueue/ComQueueCore.hpp#L14)、[`ComQueueCore.cpp`](Components/Wireless/ComQueue/ComQueueCore.cpp) | 同層先進先出、跨層嚴格優先、滿了丟新幀並計數 |
 | 遙測取樣 → 封包 | [`Components/Wireless/TlmSend/`](Components/Wireless/TlmSend/README.md) | 每 APID 的 `rateDiv` |
 | 空中幀格式 | [`Components/Wireless/Framer/`](Components/Wireless/Framer/README.md) | 同步字、長度、標頭、CRC-32；單幀最大酬載 225 B |
-| LoRa 射頻驅動（收發） | [`RfDriverCore.hpp`](Components/Wireless/RfDriver/RfDriverCore.hpp)（接收 `stepRx()`）、[`RfDriverSim/`](Components/Wireless/RfDriverSim/README.md) | TX 照 LoRa 空中時間才算送完（Core 與 Sim 共用 [`LoraTimeOnAir.cpp`](Components/Wireless/RfDriver/LoraTimeOnAir.cpp)；SF7／125 kHz／4:5） |
+| LoRa 射頻驅動（收發；可選備用，主鏈是 WiFi） | [`RfDriverCore.hpp`](Components/Wireless/RfDriver/RfDriverCore.hpp)（接收 `stepRx()`）、[`RfDriverSim/`](Components/Wireless/RfDriverSim/README.md) | TX 照 LoRa 空中時間才算送完（Core 與 Sim 共用 [`LoraTimeOnAir.cpp`](Components/Wireless/RfDriver/LoraTimeOnAir.cpp)；SF7／125 kHz／4:5） |
 | 藍牙備用傳輸（BLE，ESP32／STM32WB55） | [`Components/Wireless/BleDriver/`](Components/Wireless/BleDriver/README.md)（[`BleLinkCore.hpp`](Components/Wireless/BleDriver/BleLinkCore.hpp)）、[`BleDriverSim/`](Components/Wireless/BleDriverSim/README.md) | 共用 `RfDriverCore`；切片／重組、掉線丟幀；TX 完成由 BleLinkCore 回報，不用 LoRa 空中時間；未放進部署拓樸 |
 | 上行指令驗證、防重放、白名單 | [`Components/Wireless/UplinkAuth/`](Components/Wireless/UplinkAuth/README.md)、[`whitelist/WhitelistGate.hpp`](Components/Wireless/UplinkAuth/whitelist/WhitelistGate.hpp) | ABORT 等上行指令要先過驗證，才會進 FlightMode（`abortValid`） |
 | 地面站接收端：缺口／失聯判斷 | [`tools/GDS/LinkLossView.hpp`](tools/GDS/LinkLossView.hpp)、[`README`](tools/GDS/README.md) | 依 `seq` 算缺口；超過 `lossOfSignal_s`（預設 3 s）沒收到合法幀就標 LOS |
