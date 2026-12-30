@@ -1,4 +1,4 @@
-# DsCam — ESP32-CAM (model ESP32_CAM, role DS_CAM)
+# DsCam — 上下級共用相機驅動（XIAO ESP32S3，model XIAO_ESP32S3；role DS_CAM／US_CAM）
 # CamTypes（FPP 自動碼）來自 Components_Camera_CamTypes。
 set(SOURCE_FILES
   "${CMAKE_CURRENT_LIST_DIR}/Esp32Cam.fpp"
@@ -18,5 +18,6 @@ set(UT_SOURCE_FILES
   "${CMAKE_CURRENT_LIST_DIR}/test/Esp32CamSimTest.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/test/Esp32CamWrapperLogicTest.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/test/CamTimingTest.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/test/XiaoCameraTest.cpp"
 )
 register_fprime_ut()

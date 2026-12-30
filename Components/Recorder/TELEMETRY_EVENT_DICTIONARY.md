@@ -205,3 +205,71 @@ FPP 硬體型號／角色：`SdCardModel.MICRO_SDHC_UHS_I_16GB`（媒體卡，Ed
 ### 紀錄建議（給 sdLogger）
 - 1 kHz 樣本埠（`stateIn`、`finCmdIn`、`servoCmdIn`）照收；遙測頻道 1 Hz 就夠（事件在狀態改變當拍就有）。
 - `FlightMode.ModeChanged` 是事後分析最重要的一條；`cause`（感測／備援計時）等 FlightMode 填空（FM-xx）時再加參數。
+
+## H. 相機組（C1：上下級相機改 XIAO ESP32S3，2026-12-31）
+
+- `CamModel`（`Components/Camera/CamTypes/CamTypes.fpp`，`CamStatus.model` 用）：`OV7670 = 0`、`ESP32_CAM = 1` 保留不重編；新增 `XIAO_ESP32S3 = 2`，上下級相機都用這個值。
+- `CamStatus` 欄位與打包不變：`camState`、`fault`、`frameCount`、`model`、`role`。
+- 新增列舉 `CamSensor`：`OV2640 = 0`、`OV3660 = 1`。只用於事件參數，不在 `CamStatus` 裡。
+- 新增事件 `CamSensorDetected(sensor: CamSensor, sensorPid: U16)`（ACTIVITY_HI），`Esp32Cam`／`Esp32CamSim` 在每次 `POWER_ON` 的開機感測器偵測成功時發一次。偵測失敗走既有 `FaultRaised`，`CamFault::ID_MISMATCH`（沒有新增 fault 值）。事件 ID 見下表。
+- 事件 `RecoverAttempt(attempt: U32, limit: U32)`（ACTIVITY_HI）自舊上級 OV7670 驅動移入 `Esp32Cam`／`Esp32CamSim`：FAULT 自動重試（K／R）每次自動重進 INIT 前發一次。預設 US_CAM 開、DS_CAM 關（參數 `FAULT_RECOVER`：0 關、1 開、其他值依角色，預設 2；`FAULT_RECOVER_K` 預設 5、`FAULT_RECOVER_R` 預設 3）。
+- 相機元件 ID：DsCam `Esp32CamSim` 0x7080（真機 `Esp32Cam` 0x7000）；UsCam 改用 `Esp32CamSim` 0x7180（真機 `Esp32Cam` 0x7100）。
+
+### H.1 相機元件的指令、事件、參數、遙測編號（C1 之後）
+
+來源：F´ v4.4.1 產生的拓樸字典 `build-artifacts/Linux/Deployments_{DsCam,UsCam}/dict/*TopologyDictionary.json`。
+「相對」＝字典裡的絕對 ID 減去元件 base id；DsCam `dsCam`（`Esp32CamSim`）base id 0x7080，UsCam `usCam`（`Esp32CamSim`）base id 0x7180。
+「main」＝main `fad283e` 的同一份字典；UsCam 在 main 上是 `Ov7670DriverSim`（base id 同為 0x7180）。「—」＝main 上沒有這個項目。
+
+**指令（相對 opcode）**
+
+| 指令 | DsCam main | DsCam C1 | UsCam main（OV7670） | UsCam C1 |
+|---|---|---|---|---|
+| `POWER_ON` | 0 | 0 | 0 | 0 |
+| `RESET` | 1 | 1 | 1 | 1 |
+| `CAPTURE_START` | 2 | 2 | 3 | 2 |
+| `CAPTURE_STOP` | 3 | 3 | 4 | 3 |
+| `STOP` | — | 4 | 2 | 4 |
+| `SIM_INJECT` | 4 | 5 | 5 | 5 |
+| `SIM_SET_FRAME` | — | 6 | 6 | 6 |
+| `FRAME_MAX_BYTES_PRM_SET`／`_SAVE` | 5／6 | 7／8 | 21／22 | 7／8 |
+| `JPEG_QUALITY_PRM_SET`／`_SAVE` | 7／8 | 9／10 | — | 9／10 |
+| `FAULT_RECOVER_PRM_SET`／`_SAVE` | — | 11／12 | — | 11／12 |
+| `FAULT_RECOVER_K_PRM_SET`／`_SAVE` | — | 13／14 | 17／18 | 13／14 |
+| `FAULT_RECOVER_R_PRM_SET`／`_SAVE` | — | 15／16 | 19／20 | 15／16 |
+
+UsCam 在 main 上另有 `BUS_TIMEOUT_MISSES`（7／8）、`FRAME_TIMEOUT_TICKS`（9／10）、`ENTRIES_PER_TICK`（11／12）、`MODEL`（13／14）、`ROLE`（15／16）、`FRAME_PERIOD_TICKS`（23／24）的參數指令；C1 之後 UsCam 改用 `Esp32CamSim`，這些參數不存在。
+
+**事件（相對 ID）**
+
+| 事件 | DsCam main | DsCam C1 | UsCam main（OV7670） | UsCam C1 |
+|---|---|---|---|---|
+| `StateChanged` | 0 | 0 | 0 | 0 |
+| `FaultRaised` | 1 | 1 | 1 | 1 |
+| `FrameTruncated` | 2 | 2 | 3 | 2 |
+| `RecoverAttempt` | — | 3 | 2 | 3 |
+| `CamSensorDetected` | — | 4 | — | 4 |
+| `PhotoEmitted` | 3 | 5 | — | 5 |
+
+**參數（相對 ID）**
+
+| 參數 | DsCam main | DsCam C1 | UsCam main（OV7670） | UsCam C1 |
+|---|---|---|---|---|
+| `FRAME_MAX_BYTES` | 0 | 0 | 7 | 0 |
+| `JPEG_QUALITY` | 1 | 1 | — | 1 |
+| `FAULT_RECOVER` | — | 2 | — | 2 |
+| `FAULT_RECOVER_K` | — | 3 | 5 | 3 |
+| `FAULT_RECOVER_R` | — | 4 | 6 | 4 |
+
+UsCam 在 main 上另有 `BUS_TIMEOUT_MISSES` 0、`FRAME_TIMEOUT_TICKS` 1、`ENTRIES_PER_TICK` 2、`MODEL` 3、`ROLE` 4、`FRAME_PERIOD_TICKS` 8；C1 之後不存在。
+
+**遙測**：`Status`（`CamStatus`）兩邊都是相對 0，不變。
+
+**編號有變的項目（相對 main）**
+
+- UsCam 指令：`STOP` 2→4、`CAPTURE_START` 3→2、`CAPTURE_STOP` 4→3；參數指令 `FRAME_MAX_BYTES_PRM_SET`／`_SAVE` 21／22→7／8、`FAULT_RECOVER_K_PRM_SET`／`_SAVE` 17／18→13／14、`FAULT_RECOVER_R_PRM_SET`／`_SAVE` 19／20→15／16。
+- UsCam 事件：`RecoverAttempt` 2→3、`FrameTruncated` 3→2。
+- UsCam 參數：`FRAME_MAX_BYTES` 7→0、`FAULT_RECOVER_K` 5→3、`FAULT_RECOVER_R` 6→4。
+- DsCam 指令：`SIM_INJECT` 4→5；參數指令 `FRAME_MAX_BYTES_PRM_SET`／`_SAVE` 5／6→7／8、`JPEG_QUALITY_PRM_SET`／`_SAVE` 7／8→9／10。
+- DsCam 事件：`PhotoEmitted` 3→5。
+- DsCam 參數：沒有變。
