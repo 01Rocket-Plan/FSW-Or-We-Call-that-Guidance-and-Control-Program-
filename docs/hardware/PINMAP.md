@@ -9,7 +9,7 @@
 
 | 項目 | 定案 | 備註 |
 |---|---|---|
-| 箭體 | 兩級，外徑 **90 mm**，長 **1.1 m**（不含尾端外掛相機盒） | 舊 README 寫 Ø80，已更正 |
+| 箭體 | 兩級，外徑 **90 mm**、內徑 **80 mm**，長 **1.1 m**（不含尾端外掛相機盒） | OD90／ID80；舊 README 寫的 Ø80 是內徑 |
 | 發動機 | CTI **Pro24-3G** 外殼、**74F85** 藥柱 | 兩個名稱指同一顆發動機 |
 | DsMcu（下級飛控） | **ESP32-S3**，開發階段用 ESP32-S3-DevKitC-1-N8R8；正式硬體是自製 PCB，模組 **ESP32-S3-WROOM-1-N8R8** | 雙核 |
 | UsMcu（上級飛控） | 同 DsMcu：ESP32-S3-WROOM-1-N8R8 | 雙核 |
@@ -22,13 +22,14 @@
 | IMU／氣壓計 | 沿用 repo 既有設計：DS ICM-20948（I2C）、DS BME680（I2C）、US MPU6050（I2C） | 型號未經 CAD 確認，見 §8 |
 | DHT | 上級 MCU 板含 DHT（repo 設計為 DHT22，單線） | |
 | SD 紀錄 | 上級有 SD 卡槽；下級是否有 SD 未知 | 卡：Micro SDHC UHS-I 16GB（既有定案） |
-| 下級相機 DsCam | **ESP32-CAM**，尾端外掛相機盒 | 與 repo 一致 |
+| 下級相機 DsCam | **XIAO ESP32S3**（相機），尾端外掛相機盒 | DsCam 部署仍假設 ESP32-CAM（OV2640），**待相機組改** |
 | 上級相機 UsCam | **XIAO ESP32S3**（相機），上級底部相機盒，鏡頭朝下 | 舊軟體寫 OV7670，**過時** |
-| WiFi | 四個 ESP32 節點都連 WiFi：DsMcu、UsMcu、DsCam、UsCam | 見 §6 |
+| WiFi | **WiFi 主鏈**；四個 ESP32 節點都連 WiFi：DsMcu、UsMcu、DsCam、UsCam | 見 §6 |
 | 電源 | 下級 **4×AA**（應為鹼性，未確認）；上級 **AAA 電池座**左右各一（每座顆數未知）；電壓尚未計算；可加小型穩壓模組 | 見 §5 |
-| 箭對架 UART（臍帶）與夾持槽 | **尚未設計** | 在 DsMcu 預留一組 UART，標 TBD |
-| 發射架 | 尚未設計 | TBD |
+| 箭對架 UART（臍帶）與夾持槽 | **延後處理**（TBD） | DsMcu 預留 UART2：GPIO47／48 |
+| 發射架 | **延後處理** | TBD |
 | 分離偵測開關 | 未知 | 預留一個可選的離散輸入 |
+| LoRa | **全面棄用** | 日後若需要長距離鏈路，優先考慮藍牙或 nRF（法規考量）；BLE 保留為現有備用選項 |
 
 ## 2. ESP32-S3-WROOM-1-N8R8 腳位限制（出處）
 
@@ -65,14 +66,14 @@
 | 7 | 尾翼 SG90 #4（TAIL_4） | LEDC ch 3 | 輸出 | 分配 |
 | 15 | 分離 MG92B 左（SEP_L） | LEDC ch 4 | 輸出 | 分配 |
 | 16 | 分離 MG92B 右（SEP_R） | LEDC ch 5 | 輸出 | 分配 |
-| 8 | I2C0 SDA：ICM-20948（0x69）、BME680（0x77）、CamLink（DsCam，位址 TBD） | I2C0 | 雙向 | 分配；CamLink 是否保留見 §8 |
+| 8 | I2C0 SDA：ICM-20948（0x69）、BME680（0x77）、CamLink（DsCam 的 XIAO ESP32S3，位址 TBD） | I2C0 | 雙向 | 分配；CamLink 是否保留見 §8 |
 | 9 | I2C0 SCL | I2C0 | 輸出 | 分配 |
 | 17 | GNSS UART1 TX → GNSS RX | UART1 | 輸出 | 分配 |
 | 18 | GNSS UART1 RX ← GNSS TX | UART1 | 輸入 | 分配 |
 | 10 | 電池電壓 ADC（ADC1_CH9），經分壓 | ADC1 | 類比輸入 | 分配；分壓比 TBD（電源組） |
 | 21 | 分離偵測開關（可選） | GPIO 輸入 | 輸入 | **預留**，有無開關未知 |
-| 47 | 臍帶 UART2 TX（箭→架） | UART2 | 輸出 | **預留，TBD**（臍帶未設計） |
-| 48 | 臍帶 UART2 RX（架→箭） | UART2 | 輸入 | **預留，TBD** |
+| 47 | 臍帶 UART2 TX（箭→架） | UART2 | 輸出 | **預留，TBD**（延後處理） |
+| 48 | 臍帶 UART2 RX（架→箭） | UART2 | 輸入 | **預留，TBD**（延後處理） |
 | 11 | SD SPI MOSI | SPI2 | 輸出 | **預留**，下級有無 SD 未知 |
 | 12 | SD SPI SCK | SPI2 | 輸出 | 預留 |
 | 13 | SD SPI MISO | SPI2 | 輸入 | 預留 |
@@ -127,7 +128,7 @@
 - 4×AA 鹼性新電池約 6 V，放電後會下降；舵機供電的電壓範圍要由電源組確認，必要時用升降壓模組。這裡不給數字結論。
 - `PowerMonitor` 監看 BATT_MAIN／SERVO_5V／LOGIC_3V3 三軌；本表只分配 BATT_MAIN 的 ADC 腳。SERVO_5V、LOGIC_3V3 是否另外量測、用哪一腳：TBD（備用腳見 §3、§4）。
 - 欠壓門檻（UV_WARN／UV_SHED／UV_CRITICAL）、分壓電阻值、穩壓模組型號：**全部 TBD，交電源組**。
-- 相機板（ESP32-CAM、XIAO ESP32S3）的供電來源：TBD。
+- 兩塊相機板（上下級皆為 XIAO ESP32S3）的供電來源：TBD。
 
 ## 6. WiFi 節點表（4 節點）
 
@@ -138,23 +139,25 @@
 | 地面站 | — | AP（路由器／手機熱點／筆電熱點） | 192.168.4.1 | — | 既有 |
 | 下級飛控 | `DsMcu` | ESP32-S3 | 192.168.4.11 | 4211 | 既有（暫定） |
 | 上級飛控 | `UsMcu` | ESP32-S3 | 192.168.4.12 | 4212 | 既有（暫定） |
-| 下級相機 | `DsCam` | ESP32-CAM | 192.168.4.13 | 4213 | 既有（暫定） |
+| 下級相機 | `DsCam` | XIAO ESP32S3 | 192.168.4.13 | 4213 | 既有（暫定） |
 | 上級相機 | `UsCam` | XIAO ESP32S3 | **192.168.4.14** | **4214** | **本次提議**，待確認 |
 
 - 若地面 AP 不是 192.168.4.x 網段（例如手機熱點），所有 IP 要一起改成該網段；IP 都是參數。
-- LoRa（`RfDriver`）與 BLE（`BleDriver`）保留為可選備用，主鏈是 WiFi。
+- **主鏈是 WiFi。LoRa 全面棄用。** BLE（`BleDriver`）保留為現有備用選項。日後若需要長距離鏈路，優先考慮藍牙或 nRF（法規考量）。現有 LoRa 驅動與 `LINK_PHY=LORA` 建置選項由無線組另開 PR 移除（§9），本次不刪除程式。
 
 ## 7. 相機節點介面
 
-| 介面 | DsCam（ESP32-CAM，尾端外掛） | UsCam（XIAO ESP32S3，上級底部朝下） |
+上下級相機都是 **XIAO ESP32S3**。現有軟體：DsCam 部署仍假設 ESP32-CAM（OV2640），UsCam 部署仍假設 OV7670，兩者都待相機組改為 XIAO ESP32S3。
+
+| 介面 | DsCam（XIAO ESP32S3，尾端外掛） | UsCam（XIAO ESP32S3，上級底部朝下） |
 |---|---|---|
-| 影像感測器 | 模組內建 OV2640（內部 DVP／SCCB，腳位由模組固定） | XIAO ESP32S3 Sense 相機（腳位由板子固定） |
-| 儲存 | 模組內建 microSD（腳位由模組固定） | TBD（是否用 Sense 擴充板的 SD） |
+| 影像感測器 | XIAO ESP32S3 Sense 相機（腳位由板子固定） | XIAO ESP32S3 Sense 相機（腳位由板子固定） |
+| 儲存 | TBD（是否用 Sense 擴充板的 SD） | TBD（是否用 Sense 擴充板的 SD） |
 | WiFi | STA，192.168.4.13／4213 | STA，192.168.4.14／4214（提議） |
-| 與飛控的 CamLink（I2C） | 提案為 I2C，腳位與位址仍是 placeholder（`ICamLink.hpp`） | TBD；相機本身有 WiFi，CamLink 是否還需要待定 |
+| 與飛控的 CamLink（I2C） | DsMcu ↔ DsCam 的 XIAO ESP32S3；提案為 I2C，飛控側 GPIO8／9，相機側腳位與位址 TBD（`ICamLink.hpp` 現仍是 placeholder） | TBD；相機本身有 WiFi，CamLink 是否還需要待定 |
 | 供電 | TBD | TBD |
 
-ESP32-CAM 是 ESP32（非 S3），腳位限制和 §2 不同；它的腳位大多已被相機和 SD 佔用，可用腳很少，CamLink 要用哪兩腳由相機組確認。
+兩台相機的後續 CamLink／`ICamLink` 都以 XIAO ESP32S3 為目標。XIAO ESP32S3 可考慮使用預設 I2C 接腳 D4（GPIO5，SDA）／D5（GPIO6，SCL）；相機組須確認所選相機擴充板上的接腳是否衝突後再定案。
 
 ## 8. TBD／需要 Edward 或各組確認
 
@@ -164,8 +167,8 @@ ESP32-CAM 是 ESP32（非 S3），腳位限制和 §2 不同；它的腳位大�
 4. 上級 SD 用 SPI 還是 SDMMC。
 5. 電池：AA 是否為鹼性；上級 AAA 每座顆數與串並聯；穩壓模組型式；分壓電阻與比例；欠壓門檻（電源組）。
 6. 是否有分離偵測開關、裝在哪一級、常開或常閉（本表兩級各預留 GPIO21）。
-7. 箭對架臍帶 UART 與夾持槽、發射架：未設計（DsMcu 預留 UART2，GPIO47／48）。
-8. CamLink 是否保留、腳位與 I2C 位址；XIAO ESP32S3 的 SD 與串流方式。
+7. 箭對架臍帶 UART 與夾持槽、發射架：延後處理（DsMcu 預留 UART2，GPIO47／48）。
+8. 上下級 XIAO ESP32S3 相機的 CamLink／`ICamLink` 是否保留、XIAO 側腳位與 I2C 位址；兩台相機的 SD 與串流方式。
 9. WiFi 節點 IP／埠是否定案（含新提議的 .14／4214）。
 10. MG92B 鎖定／釋放的脈寬與方向；上級開傘 SG90 的開／關角度與方向（伺服組）。
 11. 相機板供電來源。
@@ -180,12 +183,15 @@ ESP32-CAM 是 ESP32（非 S3），腳位限制和 §2 不同；它的腳位大�
 | 伺服 | 移除上級雲台；新增上級開傘 SG90 驅動（GPIO4，LEDC ch 0） | `ServoPwmPins.hpp`、`ServoTypes.fpp`、`Deployments/UsMcu/Top/topology.fpp`、`Deployments/UsMcu/README.md`、`Deployments/UsCam/README.md` |
 | MCU | ESP32-S3 平台 HAL 與各匯流排驅動，依本表腳位 | `Deployments/*`、各驅動 |
 | MCU | 分離開關離散輸入（若有） | 新驅動 |
-| 無線 | WiFi 節點表加入 UsCam .14／4214；臍帶 UART 只預留 | `Components/Wireless/WifiDriver/README.md`、`Components/Wireless/UmbilicalLink/*` |
-| 相機 | UsCam 改 XIAO ESP32S3；DsCam CamLink 腳位 | `Deployments/UsCam/*`、`Components/Camera/Ov7670Driver/*`、`Components/Camera/DsCam/ICamLink.hpp` |
+| 無線 | WiFi 節點表加入 UsCam .14／4214，DsCam 硬體改寫 XIAO ESP32S3；臍帶 UART 只預留 GPIO47／48，延後處理 | `Components/Wireless/WifiDriver/README.md`、`Components/Wireless/UmbilicalLink/*` |
+| 無線 | **另開 PR**：移除已全面棄用的 LoRa 驅動、`LINK_PHY=LORA` 建置選項與相關文件；主鏈維持 WiFi，保留 BLE 備用（BLE 共用 `RfDriverCore`，移除前先分離共用部分） | `Components/Wireless/RfDriver/*`、`Components/Wireless/RfDriverSim/*`、`Components/Wireless/BleDriver/*`、`Components/Wireless/WifiDriver/*`、`Deployments/DsMcu/Top/*`、`README.md`、`docs/conventions.md`、`Deployments/DsMcu/README.md` |
+| 相機 | UsCam 由 OV7670 改 XIAO ESP32S3 | `Deployments/UsCam/*`、`Components/Camera/Ov7670Driver/*`、`Components/Camera/CamTypes/*` |
+| 相機 | DsCam 由 ESP32-CAM（OV2640）改 XIAO ESP32S3 | `Deployments/DsCam/*`、`Components/Camera/DsCam/*`、`Components/Camera/CamTypes/*` |
+| 相機 | CamLink／`ICamLink` 改以 XIAO ESP32S3 為目標，確認是否保留，並定 XIAO 側腳位與 I2C 位址 | `Components/Camera/CamLinkPacket.md`、`Components/Camera/DsCam/ICamLink.hpp`、`Components/Camera/DsCam/Esp32Cam.fpp`、`Components/Camera/DsCam/Esp32Cam.cpp`、`Deployments/DsCam/README.md`、`Deployments/UsCam/README.md` |
 | 電源 | 電池、分壓、欠壓門檻 | `Components/Power/PowerMonitor/*` |
 | 紀錄 | SD 介面與腳位 | `Components/Recorder/SdLogger/*` |
 | 環境感測 | DHT22 腳位 GPIO5；IMU／氣壓計 I2C 腳位 GPIO8／9 | `Components/EnvSensing/*` |
 | GNSS | GNSS UART1 腳位 GPIO17／18，接進 DsMcu | `Components/Gnss/*`、`Deployments/DsMcu/*` |
-| 文件 | 各組 README 仍寫 MG996R ×3、雲台、OV7670 的地方 | 見上列各 README、`Components/MCU/FlightMode/README.md`、`Components/MCU/ActuatorMgr/README.md` |
+| 文件 | 各組 README 仍寫 MG996R ×3、雲台、OV7670、ESP32-CAM 的地方 | 見上列各 README、`Components/MCU/FlightMode/README.md`、`Components/MCU/ActuatorMgr/README.md` |
 
 `ServoPwmPins.hpp` 本次**沒有改**：`SEP_GPIO` 是 3 元素陣列，`SepServoDriver` 以 `kSepChannels = 3` 逐一讀取，改成長度或內容都會牽動分離邏輯；尾翼與雲台常數也由驅動建構子直接載入。留給伺服組在上面的工作包一起改。
