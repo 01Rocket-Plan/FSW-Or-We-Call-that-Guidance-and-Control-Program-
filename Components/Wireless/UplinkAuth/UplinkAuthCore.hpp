@@ -34,14 +34,12 @@ class UplinkAuthCore {
     static constexpr std::uint32_t kCmdCounterForbidden = 0xFFFFFFFFu;
     static constexpr std::uint16_t kProvisionalAbortOpcode =
         OpcodeAuthTable::kProvisionalAbortOpcode;
-    static constexpr std::uint16_t kProvisionalGimbalOpcode =
-        OpcodeAuthTable::kProvisionalGimbalOpcode;
     static constexpr std::size_t kMacHeaderBytes = 11 + 1 + 4 + 2 + 2;
 
     explicit UplinkAuthCore(IAuthNvStore& store);
     AuthStatus init();
 
-    //! Exemption table (opcodes that skip HMAC). Default = gimbal only.
+    //! Exemption table (opcodes that skip HMAC). Default = empty; every command requires HMAC.
     const OpcodeAuthTable& hmacExemptTable() const { return m_hmacExempt; }
     OpcodeAuthTable& hmacExemptTable() { return m_hmacExempt; }
     void setHmacExemptTable(const OpcodeAuthTable& table) { m_hmacExempt = table; }
