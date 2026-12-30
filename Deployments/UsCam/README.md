@@ -34,5 +34,5 @@ tools/verify/fprime_verify.sh --run 5 Components/Camera/CamTypes Components/Came
 - 分支 `camera/EdwardWang-Claude/ov3640-alt` 的 OV3640 不改（它能出 JPEG）。
 
 ## 還沒定
-- 雲台 2×SG90 在 UsMcu（`gimbalServoDriver` 0x3200），不在這塊板子。
+- 上級雲台已取消（PINMAP §1）。UsMcu 上的伺服是上級開傘 SG90（`ChuteServoDriver` 0x3200，GPIO4），不在這塊板子。
 - CamLink（UsMcu ↔ 相機板）指令鏈路、腳位：ESP32 平台 PR 的全箭腳位表。

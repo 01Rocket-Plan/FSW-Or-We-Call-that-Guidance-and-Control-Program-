@@ -40,9 +40,13 @@ UsMcu sdLogger writeCount=51 dropCount=0 sdBusyCount=0 mediaBytes=2632
 
 SIL 預設 MPU 讀值是靜置（accel Z＝2048 LSB＝1 g、gyro＝0），所以大約 0.5 s 有效樣本後會進 `FAULT_STUCK`。要用飛行剖面請呼叫 `MpuSimDevice::setTruth`／`UsMpu6050Sim::setTruth` 餵變化中的原始值。`UsMpu6050Sim` 只把 `valid` 樣本送到 `mpuOut`，避免自測／FAULT 期間刷 `SeqGap`。
 
+## 上級開傘（S2）
+
+`chuteServoDriverSim`（0x3280）在 rg1kHz member 1 排程，`flightMode.chuteCmdOut → chuteServoDriverSim.cmdIn`。FlightMode 的上級開傘計時（FM-18）到了送出 `ChuteCmd(stage=US)`，驅動在 READY 時把 SG90 從 `closed_us`（預設 1500）開到 `open_us`（預設 2000，+90°），之後保持開著，只開一次。細節見 `Components/Servo/ChuteServoDriver/README.md`。
+
 ## 還沒接的
 | 要接的 | 卡在 |
 |---|---|
-| gimbalServoDriver（0x3200） | Servo 組模組找不到自己的標頭（issue） |
-| 上級開傘驅動 | 沒有元件（FM-IN-7） |
+| 上級開傘 `chuteServoDriver`（真機 0x3200） | SIL 目前接的是 Sim 版 `chuteServoDriverSim`（0x3280）；真機部署要換成 `ChuteServoDriver` 並在初始化時 `configure(GPIO4, LEDC ch 0, timer 0)` |
+| 上級雲台 | 已取消（PINMAP §1），S2 移除 |
 | 相機不併入本部署（見 `Deployments/UsCam`） | — |
