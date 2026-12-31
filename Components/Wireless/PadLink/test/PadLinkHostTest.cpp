@@ -110,6 +110,7 @@ struct Rig {
   UmbilicalLinkCore rocket{uart, 3};
   PadInputs in = greenInputs();
   std::uint16_t bit = kBitAllOk;
+  bool usGo = true;
   long steps = 0;
   PadOutputs out;
   double t = 0.0;
@@ -136,6 +137,7 @@ struct Rig {
     ++steps;
     uart.now = t;
     rocket.setBit(bit, t);
+    rocket.setUsInterlockGo(usGo, t);
     rocket.tick(t);
     if (groundAlive && steps % 200 == 0) send(PadCmdOp::HEARTBEAT);
     if (autoClamp && releasedTicks >= clampLatencyTicks) in.clampOpen = true;
@@ -1167,10 +1169,17 @@ void testUmbilicalLinkReadyRules() {
     int write(const std::uint8_t*, std::size_t n) override { return ok ? static_cast<int>(n) : -1; }
   } u;
   UmbilicalLinkCore tx(u);
-  CHECK(!tx.computeReady(0.0));  // 還沒有 BIT
+  CHECK(!tx.computeReady(0.0));  // 還沒有 BIT 也沒有上級互鎖
   tx.setBit(kRocketBitHardMask, 0.0);
+  CHECK(!tx.computeReady(0.1));  // 還沒有上級互鎖結論（fail-safe）
+  tx.setUsInterlockGo(true, 0.0);
   CHECK(tx.computeReady(0.1));
-  CHECK(!tx.computeReady(1.0));  // BIT 太舊
+  CHECK(!tx.computeReady(1.0));  // BIT 與上級結論都太舊
+  tx.setBit(kRocketBitHardMask, 1.0);
+  CHECK(!tx.computeReady(1.0));  // 上級結論過期 → ready=false
+  tx.setUsInterlockGo(false, 1.0);
+  CHECK(!tx.computeReady(1.0));  // 上級 NO-GO → ready=false
+  tx.setUsInterlockGo(true, 1.0);
   tx.setBit(kRocketBitHardMask & static_cast<std::uint16_t>(~BIT_SERVO_NEUTRAL_OK), 1.0);
   CHECK(!tx.computeReady(1.0));  // 硬擋沒過
   tx.setBit(kRocketBitHardMask, 1.0);  // SD／遙測警告不擋
@@ -1205,6 +1214,31 @@ void testRocketVetoSeenByRocket() {
   r.bit = kBitAllOk;
   r.run(1.0);
   CHECK(r.pad.state() == PadState::SAFE);
+}
+
+// 上級 NO-GO（經斷線互鎖）撤掉 RocketStatus.ready → PadMcu 拒絕 ARM 且中止倒數（PadMcu 邏輯零修改）
+void testUsInterlockVetoBlocksIgnition() {
+  Rig r;
+  r.usGo = false;
+  r.warmUp();
+  CHECK(r.send(PadCmdOp::ARM) == PadCmdResult::REJECTED);
+  CHECK(r.pad.state() == PadState::SAFE);
+  CHECK(r.pad.lastReason() == PadReason::ROCKET_NOT_READY);
+  CHECK(!r.out.igniterOn);
+
+  r.usGo = true;
+  r.run(0.5);
+  CHECK(r.send(PadCmdOp::ARM) == PadCmdResult::ACCEPTED);
+  CHECK(r.send(PadCmdOp::LAUNCH) == PadCmdResult::ACCEPTED);
+  r.run(5.0);
+  CHECK(r.pad.state() == PadState::COUNTDOWN);
+
+  // 倒數途中上級轉 NO-GO → ready 掉落 → PadMcu 立刻退回 SAFE、絕不點火
+  r.usGo = false;
+  r.run(0.5);
+  CHECK(r.pad.state() == PadState::SAFE);
+  CHECK(r.pad.lastReason() == PadReason::ROCKET_NOT_READY);
+  CHECK(!r.out.igniterOn && !r.out.clampRelease);
 }
 
 // 箭這端收：只收 PadToRocket、雜訊後重新同步、逾時標 padLinkOk=false
@@ -1275,9 +1309,10 @@ static int PadLinkLegacyMain() {
   testNoLiftoffAfterRelease();
   testUmbilicalLinkReadyRules();
   testRocketVetoSeenByRocket();
+  testUsInterlockVetoBlocksIgnition();
   testUmbilicalLinkRxRules();
   if (g_fail == 0) {
-    std::printf("PadLinkHostTest: all 33 test groups passed\n");
+    std::printf("PadLinkHostTest: all 34 test groups passed\n");
     return 0;
   }
   std::printf("PadLinkHostTest: %d CHECK(s) FAILED\n", g_fail);

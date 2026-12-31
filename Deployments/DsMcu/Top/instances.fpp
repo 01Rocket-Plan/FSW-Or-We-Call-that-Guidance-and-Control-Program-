@@ -46,6 +46,8 @@ module DsMcu {
   instance controller: Mcu.Controller base id 0x1200
   instance actuatorMgr: Mcu.ActuatorMgr base id 0x1300
   instance flightMode: Mcu.FlightMode base id 0x1400
+  @ 下級斷線互鎖驅動（GPIO21 開汲極；SIL 用 SimDsBreakwireHal 模擬上級 10 Hz 心跳）
+  instance dsBreakwire: Mcu.DsBreakwireDriver base id 0x1480
 
   # ---------------------------------------------------------------- 其他組
   @ 環境感測組 BaroDriverSim（BaroDriver 0x4100 + 0x80）

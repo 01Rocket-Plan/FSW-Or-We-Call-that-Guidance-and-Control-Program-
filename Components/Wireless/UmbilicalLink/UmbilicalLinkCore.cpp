@@ -6,6 +6,9 @@ bool UmbilicalLinkCore::computeReady(double now_s) const {
   if (!m_haveBit) return false;
   if (now_s - m_bitAt_s > m_p.bitMaxAge_s) return false;
   if ((m_bit & kRocketBitHardMask) != kRocketBitHardMask) return false;
+  // 上級斷線互鎖（fail-safe）：未收到上級 GO、上級 NO-GO 或結論過期一律撤掉 ready，使 PadMcu 不點火
+  if (!m_haveUsGo || !m_usGo) return false;
+  if (now_s - m_usGoAt_s > m_p.usGoMaxAge_s) return false;
   return m_mode == kModePadIdle || m_mode == kModeArmed;
 }
 

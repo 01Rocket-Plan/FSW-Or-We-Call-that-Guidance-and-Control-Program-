@@ -31,6 +31,7 @@ module DsMcu {
     instance controller
     instance actuatorMgr
     instance flightMode
+    instance dsBreakwire
     instance baroDriverSim
     instance nvFlags
 
@@ -84,7 +85,8 @@ module DsMcu {
       rg1kHz.RateGroupMemberOut[2] -> flightMode.schedIn
       rg1kHz.RateGroupMemberOut[3] -> controller.schedIn
       rg1kHz.RateGroupMemberOut[4] -> actuatorMgr.schedIn
-      rg1kHz.RateGroupMemberOut[5] -> platform.schedIn
+      rg1kHz.RateGroupMemberOut[5] -> dsBreakwire.schedIn
+      rg1kHz.RateGroupMemberOut[6] -> platform.schedIn
 
       # 100 Hz（Core 0）：氣壓；無線下行鏈照資料流順序 tlmSend → comQueue → linkDriver（LINK_PHY 預設 WIFI）
       rateGroupDriver.CycleOut[Ports_RateGroups.rg100Hz] -> rg100Hz.CycleIn
@@ -118,6 +120,7 @@ module DsMcu {
       # 模式廣播
       flightMode.modeOut[0] -> estimator.modeIn
       flightMode.modeOut[1] -> controller.modeIn
+      flightMode.modeOut[3] -> dsBreakwire.modeIn
 
       # 控制 → 作動
       controller.finCmdOut -> actuatorMgr.finCmdIn

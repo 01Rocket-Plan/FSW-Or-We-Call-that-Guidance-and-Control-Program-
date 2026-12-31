@@ -26,6 +26,9 @@ module Components {
     @ BIT 旗標＋電池電壓
     sync input port bitIn: Components.RocketBitPort
 
+    @ 上級斷線互鎖結論（← dsBreakwire.usGoOut；fail-safe：未收到、過期或 false 一律 ready=false）
+    sync input port usGoIn: RocketTypes.UsInterlockPort
+
     @ 位元組 → 臍帶 UART 驅動
     output port uartOut: Fw.BufferSend
 
@@ -49,6 +52,8 @@ module Components {
     param period_s: F64 default 0.1
     @ BIT 資料年齡上限，超過就報 ready=false
     param bitMaxAge_s: F64 default 0.5
+    @ 上級互鎖結論年齡上限，超過或未收到／false 一律報 ready=false（fail-safe）
+    param usGoMaxAge_s: F64 default 0.5
     @ 多久沒收到架狀態 → PadLinkOk=false（只標記不動作）。2026-11-10 改 1.0 s（#42 C3）
     param padLinkTimeout_s: F64 default 1.0
 

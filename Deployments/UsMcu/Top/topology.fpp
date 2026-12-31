@@ -90,6 +90,7 @@ module UsMcu {
     connections UsChain {
       # US 不分離：sepCmdOut、sepCommandedOut 不接
       usBreakwire.discreteOut -> flightMode.discreteIn
+      flightMode.usNoGoOut -> usBreakwire.noGoIn
       flightMode.phaseGetOut -> nvFlags.phaseGet
       flightMode.phaseSetOut -> nvFlags.phaseSet
 

@@ -3,6 +3,7 @@
 // \brief  拓樸建立：F´ v4.4.1 部署範本＋1 kHz／100 Hz／1 Hz 速率群組
 // ======================================================================
 #include "Deployments/DsMcu/Top/DsMcuTopologyAc.hpp"
+#include "Fw/Logger/Logger.hpp"
 
 namespace DsMcu {
 
@@ -59,6 +60,7 @@ void setupTopology(const TopologyState& state) {
   configureTopology();
   readParameters();
   loadParameters();
+  dsBreakwire.configureGpio(flightMode.dsBreakwireGpio());
   startTasks(state);
   if (state.hostname != nullptr && state.port != 0) {
     Os::TaskString name("ReceiveTask");
@@ -75,6 +77,12 @@ void teardownTopology(const TopologyState& state) {
   freeThreads(state);
   comDriver.stop();
   (void)comDriver.join();
+  Fw::Logger::log("DsMcu dsBreakwire gpio=%u samples=%u usGo=%u phase=%u validHalves=%u\n",
+                  static_cast<unsigned>(dsBreakwire.gpio()),
+                  static_cast<unsigned>(dsBreakwire.sampleCount()),
+                  static_cast<unsigned>(dsBreakwire.usGo() ? 1 : 0),
+                  static_cast<unsigned>(dsBreakwire.phase()),
+                  static_cast<unsigned>(dsBreakwire.totalValidHalves()));
   tearDownComponents(state);
   deinitComponents(state);
 }

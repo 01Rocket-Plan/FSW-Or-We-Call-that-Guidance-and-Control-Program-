@@ -81,3 +81,7 @@ Estimator 墊上對準完成 tilt_rad=0.000000       ← 約開機後 0.6 s（0.
 | tlmSend 頻道輸入（tlmIn）、`comQueue.comIn[0]` ← P0 事件來源 | tlmSend 還沒有 tlmIn 埠；P0 事件來源（flightMode／uplinkAuth…）還沒有輸出埠 |
 | 上行：`rfDriverSim.dataOut → deframer → uplinkAuth` | deframer 還沒有、UplinkAuth 外殼還沒寫 |
 | `gnssDriver`、`sdLogger` | 各組模組還沒接進 DsMcu（下一輪） |
+
+## 下級斷線互鎖（`dsBreakwire`，Base ID `0x1480`）
+- 接在 `rg1kHz` 的 `flightMode` 之後、`platform` 之前；`flightMode.modeOut[3] -> dsBreakwire.modeIn`，開機讀 FPP 參數 `dsBreakwireGpio`（預設 `21`）。
+- 架上監看上級 GPIO21 10 Hz 開汲極方波（SIL 預設由 `SimDsBreakwireHal` 模擬健康方波，開機約 150 ms 內印出 `UsInterlockGo` 事件）；離台後持續拉低供上級分離斷線偵測。架上另每 50 ms 在線路 HIGH 時拉低 5 ms 發「在線脈衝」給上級，量測心跳時排除自己的脈衝。`UmbilicalLink` F´ 外殼放進本拓樸並把 `dsBreakwire.usGoOut` 接到 `umbilicalLink.usGoIn`（無線組 Viktor）之前，點火聯鎖不生效。Base ID `0x1480` 與 UsMcu 的 `usBreakwire` 相同，F´ Base ID 每個部署各自一份，不衝突。上電順序：**先開下級電源，再開上級**。

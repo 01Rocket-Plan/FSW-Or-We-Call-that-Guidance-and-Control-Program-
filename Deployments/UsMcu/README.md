@@ -50,3 +50,6 @@ SIL 預設 MPU 讀值是靜置（accel Z＝2048 LSB＝1 g、gyro＝0），所以
 | gimbalServoDriver（0x3200） | Servo 組模組找不到自己的標頭（issue） |
 | 上級開傘驅動 | 沒有元件（FM-IN-7） |
 | 相機不併入本部署（見 `Deployments/UsCam`） | — |
+
+## 上級斷線互鎖（`usBreakwire`，Base ID `0x1480`）
+- 已接 `flightMode.usNoGoOut -> usBreakwire.noGoIn`；架上 GO 時輸出 50 ms／50 ms 開汲極方波，NO-GO 時釋放並讓 DsMcu 撤掉 `RocketStatus.ready`（須待 `UmbilicalLink` 外殼與接線完成才生效）。Phase 1 依下級每 50 ms 的 5 ms 在線脈衝判斷連著；連續 300 ms 沒收到脈衝就回報斷開，交給退回做法。上電順序：**先開下級電源，再開上級**，否則上級會判定斷開而在架上開傘。Base ID `0x1480` 與 DsMcu 的 `dsBreakwire` 相同，F´ Base ID 每個部署各自一份，不衝突。詳見 `Components/MCU/FlightMode/README.md`。

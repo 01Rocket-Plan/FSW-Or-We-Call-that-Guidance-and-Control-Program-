@@ -30,6 +30,9 @@ class FlightMode final : public FlightModeComponentBase {
   //! [FM-18b] 上級斷線偵測 GPIO 腳位（由 FPP 參數 usBreakwireGpio 載入，預設 21；拓樸傳給 BreakwireDriver）。
   U8 usBreakwireGpio() const { return m_usBreakwireGpio; }
 
+  //! [FM-18c] 下級斷線互鎖 GPIO 腳位（由 FPP 參數 dsBreakwireGpio 載入，預設 21；拓樸傳給 DsBreakwireDriver）。
+  U8 dsBreakwireGpio() const { return m_dsBreakwireGpio; }
+
   //! [FM-IN-2／3] discreteIn 收到的有效樣本計數（SIL／驗證用）。
   U32 discreteCount() const { return m_discreteCount; }
 
@@ -62,6 +65,7 @@ class FlightMode final : public FlightModeComponentBase {
   bool m_warnedIncomplete;
   F64 m_lastMpu_s;
   U8 m_usBreakwireGpio;
+  U8 m_dsBreakwireGpio;
   U32 m_discreteCount;
   ResetCause m_resetCause;
   IRecoveryHooks* m_hooks;

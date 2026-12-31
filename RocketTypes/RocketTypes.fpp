@@ -207,4 +207,10 @@ module RocketTypes {
   port ChuteCmdPort(c: ChuteCmd)
   port DiscreteData(s: DiscreteSample)
   port StageLinkPort(m: StageLinkMsg)
+
+  @ 上級自檢 NO-GO 結論（UsMcu flightMode → usBreakwire；true＝禁止發射，停止方波並釋放腳位）
+  port UsNoGoPort(noGo: bool)
+
+  @ 下級斷線互鎖結論（DsMcu dsBreakwire → umbilicalLink；true＝上級 GO，false＝NO-GO 撤掉 RocketStatus.ready）
+  port UsInterlockPort(go: bool)
 }

@@ -42,6 +42,7 @@ FlightMode::FlightMode(const char* compName)
       m_warnedIncomplete(false),
       m_lastMpu_s(-1.0),
       m_usBreakwireGpio(21),
+      m_dsBreakwireGpio(21),
       m_discreteCount(0),
       m_resetCause(ResetCause::POWER_ON),
       m_hooks(nullptr) {}
@@ -74,6 +75,11 @@ void FlightMode::loadParams() {
   const U8 bwGpio = this->paramGet_usBreakwireGpio(vGpio);
   if (vGpio == Fw::ParamValid::VALID || vGpio == Fw::ParamValid::DEFAULT) {
     m_usBreakwireGpio = bwGpio;
+  }
+  Fw::ParamValid vDsGpio;
+  const U8 dsBwGpio = this->paramGet_dsBreakwireGpio(vDsGpio);
+  if (vDsGpio == Fw::ParamValid::VALID || vDsGpio == Fw::ParamValid::DEFAULT) {
+    m_dsBreakwireGpio = dsBwGpio;
   }
   // [FM-P] 門檻參數 → FmParams（Edward 加 param 後在這裡搬）
 }
@@ -172,6 +178,9 @@ void FlightMode::emitOutputs(const FmOutputs& o) {
     } else if (o.events[i] == FmEvent::US_BW_GO) {
       this->log_ACTIVITY_HI_UsBreakwireGo();
     }
+  }
+  if (m_core.role() == FmRole::US && this->isConnected_usNoGoOut_OutputPort(0)) {
+    this->usNoGoOut_out(0, o.usLaunchNoGo);
   }
   if (o.chuteUs) {
     this->log_ACTIVITY_HI_ChuteUsCommanded();
