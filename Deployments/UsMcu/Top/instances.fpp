@@ -59,4 +59,9 @@ module UsMcu {
     """
   }
 
+  # ---------------------------------------------------------------- 伺服組（S2）
+  @ 上級開傘 SG90（PINMAP §4：GPIO4，LEDC ch 0）。SIL 用 Sim；真機換 ChuteServoDriver 0x3200。
+  @ Base ID 0x3280 ＝ 0x3200 + 0x80（0x3200 原為已取消的雲台實例）
+  instance chuteServoDriverSim: Components.ChuteServoDriverSim base id 0x3280
+
 }

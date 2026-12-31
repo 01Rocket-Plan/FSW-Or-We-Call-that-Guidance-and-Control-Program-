@@ -18,3 +18,8 @@ $CXX -std=c++14 -Wall -Wextra -Werror -I"$ROOT" \
   "$H/ModelCores/Sg90SimDevice.cpp" \
   "$H/ModelCores/Mg92bSimDevice.cpp" \
   -o /tmp/servo_modelcores_host_test && /tmp/servo_modelcores_host_test
+
+echo "== ChuteCore host tests =="
+$CXX -std=c++14 -Wall -Wextra -Werror -I"$ROOT" \
+  "$H/ChuteCore/test/ChuteCoreTest.cpp" "$H/ChuteCore/ChuteCore.cpp" \
+  -o /tmp/servo_chute_host_test && /tmp/servo_chute_host_test
