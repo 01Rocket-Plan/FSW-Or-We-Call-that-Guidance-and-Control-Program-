@@ -3,9 +3,13 @@
 // \brief  拓樸建立：F´ v4.4.1 部署範本＋1 kHz／100 Hz／1 Hz 速率群組
 // ======================================================================
 #include "Deployments/UsMcu/Top/UsMcuTopologyAc.hpp"
+#include "Components/MCU/Platform/Esp32S3Pins.hpp"  // M1：ESP32-S3 腳位表（本部署選 UsMcu）
 #include <Fw/Logger/Logger.hpp>
 
 namespace UsMcu {
+
+// M1：確認本部署選到的是 UsMcu 腳位表（編譯期）
+static_assert(Mcu::Esp32S3::kBoardStage == Mcu::Esp32S3::Stage::US, "UsMcu 應選 UsMcu 腳位表");
 
 // 基準時鐘 1 ms；除數：1 kHz、100 Hz、1 Hz（順序＝Ports_RateGroups）
 const Fw::TimeInterval rateGroupInterval(0, 1000);

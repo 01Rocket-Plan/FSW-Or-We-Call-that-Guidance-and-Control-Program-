@@ -1,4 +1,4 @@
-// ServoDriverSim — Sim shell for ServoDriver. Core: SimCore + Sg90SimDevice. Bases 0x3080 / 0x3280.
+// ServoDriverSim — Sim shell for ServoDriver. Core: SimCore + Sg90SimDevice. Base 0x3080 (0x3280 is now ChuteServoDriverSim; the US gimbal is cancelled).
 #ifndef COMPONENTS_SERVODRIVERSIM_HPP
 #define COMPONENTS_SERVODRIVERSIM_HPP
 #include "Components/Servo/ServoDriverSim/ServoDriverSimComponentAc.hpp"

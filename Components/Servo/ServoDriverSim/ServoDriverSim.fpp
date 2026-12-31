@@ -1,7 +1,7 @@
 @ Sim shell for ServoDriver (same ports/params/events). Core: Components/Servo/SimCore.
 module Components {
 
-  @ ServoDriver Sim. Base IDs: servoDriverSim 0x3080, gimbalServoDriverSim 0x3280 (channel_count=2).
+  @ ServoDriver Sim. Base ID: servoDriverSim 0x3080. (The US gimbal instance is cancelled, PINMAP §1.)
   @ Same (model,role,channel_count) rules as ServoDriver. No hardware I/O.
   passive component ServoDriverSim {
 

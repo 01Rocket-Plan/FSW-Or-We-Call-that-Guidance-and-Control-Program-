@@ -20,7 +20,7 @@
 #
 # 需求：Linux／WSL、cmake ≥ 3.16、g++、python venv 內裝 fprime-tools==4.4.0、fprime-fpp==3.4.0
 #
-# 結果：全部模組（含部署）編譯＋連結成功才回 0。失敗時印出前 40 行 error。
+# 結果：腳位靜態檢查、該工具的自我測試，以及全部模組（含部署）編譯＋連結成功才回 0。失敗時印出前 40 行 error。
 #       專案程式（不含 lib/fprime）的 warning 會列出來，但不擋。
 # ======================================================================
 set -euo pipefail
@@ -28,6 +28,15 @@ ROOT="${REPO_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 FW="${FPRIME_FRAMEWORK:-$ROOT/lib/fprime}"
 WORK="${WORK:-${TMPDIR:-/tmp}/fprime_verify}"
 JOBS="${JOBS:-$(nproc)}"
+
+# 腳位靜態檢查放在建置之前；核心平台或 PINMAP 有錯就停止。
+# 過渡期間用預設模式：各組腳位標頭不一致只警告（說明見 tools/verify/README.md）。
+echo "== ESP32-S3 腳位靜態檢查"
+python3 -B "$ROOT/tools/verify/check_pinmap.py" \
+  --repo "$ROOT" \
+  --constraints "$ROOT/tools/verify/esp32s3_constraints.json" || exit $?
+echo "== 腳位靜態檢查工具自我測試"
+python3 -B -m unittest discover -s "$ROOT/tools/verify" -p 'test_check_pinmap.py' || exit $?
 
 [[ -f "$FW/cmake/FPrime.cmake" ]] || { echo "找不到 F´ 框架：$FW（git submodule update --init lib/fprime，或設 FPRIME_FRAMEWORK）" >&2; exit 2; }
 command -v fpp-check >/dev/null || { echo "找不到 fpp 工具：pip install fprime-tools==4.4.0 fprime-fpp==3.4.0" >&2; exit 2; }

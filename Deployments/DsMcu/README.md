@@ -15,7 +15,7 @@ tools/sil/build_mcu_sil.sh --run 3              # 建 DsMcu＋UsMcu，各跑 3 �
 ## 速率群組（基準時鐘 1 ms）
 | 群組 | 成員（依序） |
 |---|---|
-| **rg1kHz** | `silImuFeed` → `estimator` → `flightMode` → `controller` → `actuatorMgr` → `platform`（最後，踢狗） |
+| **rg1kHz** | `silImuFeed` → `estimator` → `flightMode` → `controller` → `actuatorMgr` → `dsBreakwire` → `platform`（最後，踢狗） |
 | rg100Hz（Core 0） | `baroDriverSim` → `tlmSend` → `comQueue` → `rfDriverSim`（無線下行鏈，Issue #60） |
 | rg1Hz | `CdhCore.tlmSend`、`FileHandling.fileDownlink`、systemResources、`ComCcsds.comQueue`、`ComCcsds.aggregator`、`CdhCore.cmdDisp`、`CdhCore.health`、`ComCcsds.commsBufferManager`（這裡的 comQueue 是 F´ ComCcsds 子拓樸的實例，不是 rg100Hz 無線下行鏈的 `comQueue`；tlmSend 同理是 CdhCore 的） |
 

@@ -1,4 +1,4 @@
-# ServoDriverSim — Sim shell for ServoDriver (servoDriverSim 0x3080 / gimbal 0x3280)
+# ServoDriverSim — Sim shell for ServoDriver (servoDriverSim 0x3080)
 set(SOURCE_FILES
   "${CMAKE_CURRENT_LIST_DIR}/ServoDriverSim.fpp"
   "${CMAKE_CURRENT_LIST_DIR}/ServoDriverSim.cpp"
