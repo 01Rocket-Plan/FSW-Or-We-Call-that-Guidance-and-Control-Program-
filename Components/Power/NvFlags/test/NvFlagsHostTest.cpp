@@ -168,6 +168,103 @@ void testNewerSlotWins() {
     CHECK_EQ(core2.phase(), 2u);
 }
 
+void testDsLiftoffLatched() {
+    RamNvStore store;
+    NvFlagsCore core(store);
+    CHECK(!core.dsLiftoffLatched());  // default before init
+    CHECK(core.init() == CoreStatus::Failure);
+    CHECK(!core.dsLiftoffLatched());
+
+    // Clearing an already clear flag does not write.
+    std::uint32_t w = store.writeCount();
+    CHECK(core.setDsLiftoffLatched(false) == CoreStatus::Success);
+    CHECK_EQ(store.writeCount(), w);
+
+    CHECK(core.sepReleasedSet(0x05u, 1) == CoreStatus::Success);
+    CHECK(core.setSepCommanded(2) == CoreStatus::Success);
+    CHECK(core.setDsChuteCommanded(3) == CoreStatus::Success);
+    CHECK(core.setPhase(7, 4) == CoreStatus::Success);
+    const std::uint32_t tsBefore = core.lastTimestamp();
+
+    w = store.writeCount();
+    CHECK(core.setDsLiftoffLatched(true) == CoreStatus::Success);
+    CHECK(core.dsLiftoffLatched());
+    CHECK_EQ(store.writeCount(), w + 1);
+    CHECK(core.setDsLiftoffLatched(true) == CoreStatus::Success);
+    CHECK_EQ(store.writeCount(), w + 1);
+    CHECK_EQ(core.lastTimestamp(), tsBefore);
+
+    {
+        NvFlagsCore loaded(store);
+        CHECK(loaded.init() == CoreStatus::Success);
+        CHECK(loaded.dsLiftoffLatched());
+        CHECK_EQ(loaded.sepReleasedGet(), 0x05u);
+        CHECK(loaded.sepCommanded());
+        CHECK(loaded.dsChuteCommanded());
+        CHECK_EQ(loaded.phase(), 7u);
+
+        // New field occupies only latch bit 2.
+        std::uint8_t buf[NvFlagsCore::kRecordSize];
+        std::size_t len = 0;
+        CHECK(store.read(loaded.activeSlot() == 0 ? "nvf_slot0" : "nvf_slot1", buf, sizeof(buf), len));
+        CHECK_EQ(buf[6], 0x07u);
+
+        // Other writes preserve the dedicated flag.
+        CHECK(loaded.setPhase(8, 5) == CoreStatus::Success);
+        CHECK(loaded.sepReleasedSet(0x02u, 6) == CoreStatus::Success);
+    }
+    {
+        NvFlagsCore loaded(store);
+        CHECK(loaded.init() == CoreStatus::Success);
+        CHECK(loaded.dsLiftoffLatched());
+        CHECK_EQ(loaded.phase(), 8u);
+
+        // Write failures roll back.
+        store.setFailWrites(true);
+        CHECK(loaded.setDsLiftoffLatched(false) == CoreStatus::Failure);
+        CHECK(loaded.dsLiftoffLatched());
+        store.setFailWrites(false);
+
+        // Clear only the dedicated flag.
+        CHECK(loaded.setDsLiftoffLatched(false) == CoreStatus::Success);
+        CHECK(!loaded.dsLiftoffLatched());
+        store.setFailWrites(true);
+        CHECK(loaded.setDsLiftoffLatched(true) == CoreStatus::Failure);
+        CHECK(!loaded.dsLiftoffLatched());
+        store.setFailWrites(false);
+    }
+    {
+        NvFlagsCore loaded(store);
+        CHECK(loaded.init() == CoreStatus::Success);
+        CHECK(!loaded.dsLiftoffLatched());
+        CHECK_EQ(loaded.sepReleasedGet(), 0x07u);
+        CHECK(loaded.sepCommanded());
+        CHECK(loaded.dsChuteCommanded());
+        CHECK_EQ(loaded.phase(), 8u);
+
+        // Losing all records resets to default.
+        CHECK(loaded.setDsLiftoffLatched(true) == CoreStatus::Success);
+        store.clear();
+        CHECK(loaded.init() == CoreStatus::Failure);
+        CHECK(!loaded.dsLiftoffLatched());
+    }
+    // A legacy record (bit 2 clear) with other latches set does not imply liftoff.
+    {
+        RamNvStore legacy;
+        {
+            NvFlagsCore c(legacy);
+            (void)c.init();
+            CHECK(c.setSepCommanded(1) == CoreStatus::Success);
+            CHECK(c.setDsChuteCommanded(2) == CoreStatus::Success);
+        }
+        NvFlagsCore c(legacy);
+        CHECK(c.init() == CoreStatus::Success);
+        CHECK(c.sepCommanded() && c.dsChuteCommanded());
+        CHECK(!c.dsLiftoffLatched());
+        CHECK(c.setDsLiftoffLatched(true) == CoreStatus::Success);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -179,6 +276,7 @@ int main() {
     testLatchesSetOnly();
     testPhaseSkipIdentical();
     testNewerSlotWins();
+    testDsLiftoffLatched();
 
     if (g_failures == 0) {
         std::printf("ALL TESTS PASSED\n");

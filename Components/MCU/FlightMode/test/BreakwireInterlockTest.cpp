@@ -577,27 +577,25 @@ void testDsPulseOnlyWhenLineHigh() {
 }
 
 
-//! 模擬 DsBreakwireDriver 對 NvFlags phase 欄位的離台紀錄（與驅動相同的標記與清除規則）
-constexpr std::uint32_t kDsLiftoffPhaseMark = 0x44534C31u;
-
+//! 模擬 DsBreakwireDriver 對 NvFlags 專用 dsLiftoffLatched 欄位的離台紀錄（與驅動相同的清除規則）
 struct DsNvRecord {
   NvFlags::RamNvStore store;
   void writeLiftoff() {
     NvFlags::NvFlagsCore c(store);
     (void)c.init();
-    (void)c.setPhase(kDsLiftoffPhaseMark, 0);
+    (void)c.setDsLiftoffLatched(true);
   }
-  std::uint32_t read() {
+  bool read() {
     NvFlags::NvFlagsCore c(store);
     (void)c.init();
-    return c.phase();
+    return c.dsLiftoffLatched();
   }
-  //! 開機：非異常重開且紀錄為離台標記 → 清除；回傳讀到的離台紀錄
+  //! 開機：非異常重開且離台紀錄已設 → 清除；回傳讀到的離台紀錄
   bool bootRead(Mcu::ResetCause cause) {
     NvFlags::NvFlagsCore c(store);
     (void)c.init();
-    const bool flag = c.phase() == kDsLiftoffPhaseMark;
-    if (!Mcu::isAbnormalReset(cause) && flag) (void)c.setPhase(0u, 0);
+    const bool flag = c.dsLiftoffLatched();
+    if (!Mcu::isAbnormalReset(cause) && flag) (void)c.setDsLiftoffLatched(false);
     return flag;
   }
 };
@@ -656,7 +654,7 @@ void testDsAbnormalRebootInFlight() {
     CHECK(r.ds.phase() == Mcu::DsBwPhase::FLIGHT_HOLD_LOW, "重開後 DS 維持 Phase 2");
     CHECK(!sawOpen && !r.us.linkLost(), "US 一直讀到連著");
     CHECK(!sawChute, "US 不開傘");
-    CHECK(nv.read() == kDsLiftoffPhaseMark, "異常重開不清除離台紀錄");
+    CHECK(nv.read(), "異常重開不清除離台紀錄");
   }
 }
 
@@ -734,7 +732,7 @@ void testDsNormalPowerOnWithStaleFlag() {
     const bool flag = nv.bootRead(cause);
     CHECK(flag, "開機時讀到舊離台紀錄");
     CHECK(!fresh.resumeAfterReboot(cause, flag), "非異常重開即使有紀錄也不進 Phase 2");
-    CHECK(nv.read() == 0u, "非異常重開清除離台紀錄");
+    CHECK(!nv.read(), "非異常重開清除離台紀錄");
     r.ds = fresh;
     bool everHold = false;
     for (int i = 0; i < 1000; ++i) {
@@ -754,6 +752,48 @@ void testDsNormalPowerOnWithStaleFlag() {
         "異常重開有紀錄 → Phase 2");
   CHECK(!c.resumeAfterReboot(Mcu::ResetCause::PANIC, true), "已在 Phase 2 不重複處理");
 }
+void testDsLiftoffRecordIndependent() {
+  std::printf("CP-BI-22（dsLiftoffLatched 是專用欄位：NvFlags phase 不觸發恢復，寫入失敗可重試）\n");
+  // phase 即使留有舊版借用的值，也不當成離台紀錄
+  {
+    DsNvRecord nv;
+    {
+      NvFlags::NvFlagsCore c(nv.store);
+      (void)c.init();
+      (void)c.setPhase(0x44534C31u, 0);
+    }
+    Mcu::DsBreakwireCore fresh;
+    const bool flag = nv.bootRead(Mcu::ResetCause::WATCHDOG);
+    CHECK(!flag, "phase 的值不代表 dsLiftoffLatched");
+    CHECK(!fresh.resumeAfterReboot(Mcu::ResetCause::WATCHDOG, flag), "只有 phase 有值時不進 Phase 2");
+    CHECK(!fresh.usGo() && fresh.phase() == Mcu::DsBwPhase::PAD_MONITOR, "維持 Phase 1、NO-GO");
+
+    nv.writeLiftoff();
+    CHECK(nv.read(), "寫入 dsLiftoffLatched 後重新載入仍為 true");
+    CHECK(nv.bootRead(Mcu::ResetCause::POWER_ON), "正常上電讀到 dsLiftoffLatched");
+    CHECK(!nv.read(), "正常上電清除 dsLiftoffLatched");
+    NvFlags::NvFlagsCore c(nv.store);
+    (void)c.init();
+    CHECK(c.phase() == 0x44534C31u, "寫入與清除 dsLiftoffLatched 都不改 phase");
+  }
+  // 寫入失敗：保留原值，之後可重試
+  {
+    NvFlags::RamNvStore store;
+    NvFlags::NvFlagsCore c(store);
+    (void)c.init();
+    store.setFailWrites(true);
+    CHECK(c.setDsLiftoffLatched(true) == NvFlags::CoreStatus::Failure, "寫入失敗回報 Failure");
+    CHECK(!c.dsLiftoffLatched(), "設定失敗維持 false");
+    store.setFailWrites(false);
+    CHECK(c.setDsLiftoffLatched(true) == NvFlags::CoreStatus::Success && c.dsLiftoffLatched(), "重試設定成功");
+    store.setFailWrites(true);
+    CHECK(c.setDsLiftoffLatched(false) == NvFlags::CoreStatus::Failure, "清除失敗回報 Failure");
+    CHECK(c.dsLiftoffLatched(), "清除失敗維持 true");
+    store.setFailWrites(false);
+    CHECK(c.setDsLiftoffLatched(false) == NvFlags::CoreStatus::Success && !c.dsLiftoffLatched(), "重試清除成功");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -774,6 +814,7 @@ int main() {
   testDsAbnormalRebootInFlight();
   testDsAbnormalRebootOnPad();
   testDsNormalPowerOnWithStaleFlag();
+  testDsLiftoffRecordIndependent();
 
   std::printf("\nBreakwireInterlockTest: %d passed, %d failed\n", g_pass, g_fail);
   return (g_fail == 0) ? 0 : 1;

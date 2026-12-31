@@ -23,6 +23,12 @@ module Components {
         @ Set phase (persisted via dual-slot + CRC; skip if identical).
         guarded input port phaseSet: Power.PhaseSet
 
+        @ Get dedicated DS liftoff flag.
+        sync input port dsLiftoffLatchedGet: Power.DsLiftoffLatchedGet
+
+        @ Set or clear dedicated DS liftoff flag.
+        guarded input port dsLiftoffLatchedSet: Power.DsLiftoffLatchedSet
+
         time get port timeCaller
 
         telemetry FlagsMask: U8 update on change

@@ -85,4 +85,4 @@ Estimator 墊上對準完成 tilt_rad=0.000000       ← 約開機後 0.6 s（0.
 ## 下級斷線互鎖（`dsBreakwire`，Base ID `0x1480`）
 - 接在 `rg1kHz` 的 `flightMode` 之後、`platform` 之前；`flightMode.modeOut[3] -> dsBreakwire.modeIn`，開機讀 FPP 參數 `dsBreakwireGpio`（預設 `21`）。
 - 架上監看上級 GPIO21 10 Hz 開汲極方波（SIL 預設由 `SimDsBreakwireHal` 模擬健康方波，開機約 150 ms 內印出 `UsInterlockGo` 事件）；離台後持續拉低供上級分離斷線偵測。架上另每 50 ms 在線路 HIGH 時拉低 5 ms 發「在線脈衝」給上級，量測心跳時排除自己的脈衝。`UmbilicalLink` F´ 外殼放進本拓樸並把 `dsBreakwire.usGoOut` 接到 `umbilicalLink.usGoIn`（無線組 Viktor）之前，點火聯鎖不生效。Base ID `0x1480` 與 UsMcu 的 `usBreakwire` 相同，F´ Base ID 每個部署各自一份，不衝突。上電順序：**先開下級電源，再開上級**。
-- 飛行中異常重開：觀察到自身離台時把 NvFlags `phase` 寫成離台標記；開機時若是 WATCHDOG／BROWNOUT／PANIC 且有標記，直接持續拉低（Phase 2），不回到 Phase 1 發脈衝。正常上電或軟體重開會清除標記。NvFlags 的 ESP32 NVS 後端尚未實測，SIL 的 RAM 儲存不跨程序保留。詳見 `Components/MCU/FlightMode/README.md`。
+- 飛行中異常重開：觀察到自身離台時經專用埠把 NvFlags 專用欄位 `dsLiftoffLatched` 設為 true（不讀寫 NvFlags `phase`）；開機時若是 WATCHDOG／BROWNOUT／PANIC 且有標記，直接持續拉低（Phase 2），不回到 Phase 1 發脈衝。正常上電或軟體重開會清除標記。本部署目前使用 `RamNvStore`，NvFlags 的 ESP32 NVS 後端尚未實測；RAM 儲存不跨程序保留，接上 NVS 後端並實測前，實機重開後無法保留此標記。詳見 `Components/MCU/FlightMode/README.md`。

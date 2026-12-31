@@ -20,4 +20,10 @@ module Power {
   @ "phase" is reserved in FPP.
   port PhaseSet(phaseVal: U32) -> Fw.Success
 
+  @ Read dedicated DS liftoff flag (RAM cache; no flash I/O).
+  port DsLiftoffLatchedGet -> bool
+
+  @ Set or clear dedicated DS liftoff flag (dual-slot ping-pong + CRC; skip if identical).
+  port DsLiftoffLatchedSet(latched: bool) -> Fw.Success
+
 }

@@ -22,7 +22,8 @@ class NvFlagsCore {
     //   [0..3]  magic
     //   [4]     version
     //   [5]     flags mask (bits 0..3)
-    //   [6]     latch bits: bit0 = sepCommanded, bit1 = dsChuteCommanded
+    //   [6]     latch bits: bit0 = sepCommanded, bit1 = dsChuteCommanded,
+    //           bit2 = dsLiftoffLatched
     //   [7]     generation (U8, increments every commit; newest-slot pick)
     //   [8..11] phase (U32)
     //   [12..15] timestamp of last new-bit set (U32)
@@ -49,6 +50,11 @@ class NvFlagsCore {
     bool sepCommanded() const { return m_latchA; }
     bool dsChuteCommanded() const { return m_latchB; }
 
+    // Dedicated DS liftoff flag. Independent of phase and other latches.
+    // Persists true (lifted off) or false (cleared); identical value skips write.
+    bool dsLiftoffLatched() const { return m_dsLiftoffLatched; }
+    CoreStatus setDsLiftoffLatched(bool latched);
+
     // Phase accessors.
     std::uint32_t phase() const { return m_phase; }
     CoreStatus setPhase(std::uint32_t phase, std::uint32_t timestamp);
@@ -74,6 +80,7 @@ class NvFlagsCore {
     std::uint8_t m_flags = 0;
     bool m_latchA = false;
     bool m_latchB = false;
+    bool m_dsLiftoffLatched = false;
     std::uint32_t m_phase = 0;
     std::uint32_t m_lastTimestamp = 0;
     std::uint8_t m_generation = 0;

@@ -24,19 +24,13 @@ void DsBreakwireDriver::configureGpio(U8 gpio) {
   }
 }
 
-namespace {
-//! NvFlags phase 欄位借用為「下級已離台」紀錄（FlightMode 目前不讀寫 phase）。
-constexpr U32 kDsLiftoffPhaseMark = 0x44534C31u;  // 'D','S','L','1'
-}  // namespace
-
 void DsBreakwireDriver::configureBoot(ResetCause cause) {
-  if (!this->isConnected_phaseGetOut_OutputPort(0)) return;
-  const U32 stored = this->phaseGetOut_out(0);
-  const bool flagSet = (stored == kDsLiftoffPhaseMark);
+  if (!this->isConnected_dsLiftoffLatchedGetOut_OutputPort(0)) return;
+  const bool flagSet = this->dsLiftoffLatchedGetOut_out(0);
   if (!isAbnormalReset(cause)) {
     // 正常上電／軟體重開／未知：清除離台紀錄，下一次飛行重新記錄
-    if (flagSet && this->isConnected_phaseSetOut_OutputPort(0)) {
-      if (this->phaseSetOut_out(0, 0u) != Fw::Success::SUCCESS) this->log_WARNING_HI_DsLiftoffFlagWriteFail();
+    if (flagSet && this->isConnected_dsLiftoffLatchedSetOut_OutputPort(0)) {
+      if (this->dsLiftoffLatchedSetOut_out(0, false) != Fw::Success::SUCCESS) this->log_WARNING_HI_DsLiftoffFlagWriteFail();
     }
     return;
   }
@@ -58,10 +52,10 @@ void DsBreakwireDriver::schedIn_handler(FwIndexType, U32) {
   if (m_hal != nullptr) {
     m_hal->setDriveLow(m_gpio, out.driveLow);
   }
-  if (out.phase == DsBwPhase::FLIGHT_HOLD_LOW && !m_flagWritten && this->isConnected_phaseSetOut_OutputPort(0)) {
+  if (out.phase == DsBwPhase::FLIGHT_HOLD_LOW && !m_flagWritten && this->isConnected_dsLiftoffLatchedSetOut_OutputPort(0)) {
     // 觀察到自身 FlightMode 進入飛行態（離台）：記錄離台，供異常重開後直接回到 Phase 2
     m_flagWritten = true;
-    if (this->phaseSetOut_out(0, kDsLiftoffPhaseMark) != Fw::Success::SUCCESS) {
+    if (this->dsLiftoffLatchedSetOut_out(0, true) != Fw::Success::SUCCESS) {
       m_flagWritten = false;  // 寫入失敗下一拍重試
       this->log_WARNING_HI_DsLiftoffFlagWriteFail();
     }
