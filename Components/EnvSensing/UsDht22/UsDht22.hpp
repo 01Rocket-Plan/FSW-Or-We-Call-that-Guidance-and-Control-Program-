@@ -11,7 +11,7 @@ class UsDht22 final : public UsDht22ComponentBase, private IDht22Io, private IDh
  public:
   explicit UsDht22(const char* compName);
   ~UsDht22() override = default;
-  //! 拓樸設定：注入平台 I/O（ESP32 用 Dht22RmtEsp32）
+  //! 拓樸設定：注入平台 I/O（UsMcu ESP32-S3 用 Dht22RmtEsp32）
   void configure(IDht22Io& io);
 
  private:
