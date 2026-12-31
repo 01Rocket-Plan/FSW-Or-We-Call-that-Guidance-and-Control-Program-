@@ -5,7 +5,7 @@ US 飛控 MCU（獨立板）。**不含控制律**：不安裝 Controller、Actu
 ## 速率群組（基準時鐘 1 ms）
 | 群組 | 成員 |
 |---|---|
-| rg1kHz | `flightMode`（role US）→ `platform`（最後，踢狗） |
+| rg1kHz | `flightMode`（role US）→ `chuteServoDriverSim`（[1]，上級開傘 SG90）→ `platform`（最後，踢狗） |
 | rg100Hz | `usMpu6050`（[0]）→ `sdLogger`（[1]，flush；寫入在 schedIn，輸入埠只進佇列、不擋 100 Hz）→ *[2] 預留給 PR #98 `gnssDriver`* → `tlmSend`（[3]）→ `comQueue`（[4]）→ `linkDriver`（[5]） |
 | rg1Hz | CdhCore.tlmSend、fileDownlink、systemResources、ComCcsds.comQueue、aggregator、cmdDisp、health、commsBufferManager、`usDht22`（元件規範：偶數 tick 觸發、下一 tick 解碼，每 2 s 一筆；不可接 rg100Hz） |
 
@@ -20,12 +20,14 @@ F´ 標準 0x0100–0x0800（同 DsMcu）。子拓樸 CdhCore／ComCcsds／FileH
 | usMpu6050 | Components.UsMpu6050Sim（真機換 UsMpu6050 0x4200） | 0x4280 |
 | usDht22 | Components.UsDht22Sim（真機換 UsDht22 0x4300） | 0x4380 |
 | sdLogger | Components.SdLoggerSim（真機換 SdLogger 0x2000；CARD_ROLE=US_LOG） | 0x2080 |
+| chuteServoDriverSim | Components.ChuteServoDriverSim（真機換 ChuteServoDriver 0x3200） | 0x3280 |
 | tlmSend | Components.TlmSend（`TlmSource::US`，停用 CorePack） | 0x8000 |
 | framer | Components.Framer | 0x8100 |
 | comQueue | Components.ComQueue | 0x8200 |
 | linkDriver | Components.WifiDriverSim（CMake `LINK_PHY=WIFI` 產生，見 `link_driver_instance.fpp.in`） | 0x8980 |
 
 連線：
+- 上級開傘：`flightMode.chuteCmdOut` → `chuteServoDriverSim.cmdIn`。
 - 紀錄：`usMpu6050.mpuOut` → `sdLogger.mpu6050In`；`usDht22.humTempOut` → `sdLogger.humTempIn`。
 - 無線下行（`WirelessDownlink`）：`tlmSend.pktOut[0..3]` → `comQueue.comIn[1..4]` → `comQueue.buffOut` → `framer.comIn` → `framer.framedOut` → `linkDriver.dataIn`；`linkDriver.comStatusOut` → `comQueue.comStatusIn`。
 - SIL 開機在 `loadParameters()` 之後自動 `sdLogger.startLogging(US_LOG)`（飛行紀錄器，不靠 GDS 下 START）。
@@ -92,12 +94,16 @@ UsMcu sdLogger writeCount=51 dropCount=0 sdBusyCount=0 mediaBytes=2632
 
 SIL 預設 MPU 讀值是靜置（accel Z＝2048 LSB＝1 g、gyro＝0），所以大約 0.5 s 有效樣本後會進 `FAULT_STUCK`。要用飛行剖面請呼叫 `MpuSimDevice::setTruth`／`UsMpu6050Sim::setTruth` 餵變化中的原始值。`UsMpu6050Sim` 只把 `valid` 樣本送到 `mpuOut`，避免自測／FAULT 期間刷 `SeqGap`。
 
+## 上級開傘（S2）
+
+`chuteServoDriverSim`（0x3280）在 rg1kHz member 1 排程，`flightMode.chuteCmdOut → chuteServoDriverSim.cmdIn`。FlightMode 的上級開傘計時（FM-18）到了送出 `ChuteCmd(stage=US)`，驅動在 READY 時把 SG90 從 `closed_us`（預設 1500）開到 `open_us`（預設 2000，+90°），之後保持開著，只開一次。細節見 `Components/Servo/ChuteServoDriver/README.md`。
+
 ## 還沒接的
 | 要接的 | 卡在 |
 |---|---|
 | `gnssDriver.fixOut[0] -> tlmSend.gnssIn` | 待 PR #98（`Gnss/esp32s3-pinmap`）合入後單行補接 |
 | `comQueue.comIn[0]`（P0 事件來源） | Issue #87，須另行核准 |
 | `linkDriver.dataOut`（上行與 `UplinkAuth`） | 不在本 PR 範圍 |
-| gimbalServoDriver（0x3200） | 硬體已取消雲台（見 `docs/hardware/PINMAP.md` §1） |
-| 上級開傘驅動 | 沒有元件（FM-IN-7） |
+| 上級開傘 `chuteServoDriver`（真機 0x3200） | SIL 目前接的是 Sim 版 `chuteServoDriverSim`（0x3280）；真機部署要換成 `ChuteServoDriver` 並在初始化時 `configure(GPIO4, LEDC ch 0, timer 0)` |
+| 上級雲台 | 已取消（PINMAP §1），S2 移除 |
 | 相機不併入本部署（見 `Deployments/UsCam`） | — |

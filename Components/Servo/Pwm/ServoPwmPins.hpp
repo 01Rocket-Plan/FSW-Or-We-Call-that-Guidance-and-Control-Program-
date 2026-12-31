@@ -37,12 +37,11 @@ constexpr U8 SEP_GPIO[2] = {15, 16};
 constexpr U8 SEP_LEDC_CH[2] = {4, 5};
 constexpr U8 SEP_LEDC_TIMER = kLedcTimerShared;
 
-//! US 雲台 SG90（ServoDriver 實例 base 0x3200）— PITCH／ROLL
-//! 上級雲台已取消（PINMAP §1）；這組常數留給 S2 移除，本次（S1）不動。
-//! 舊 MCU 組 v0.1 草案腳位，不能用在 ESP32-S3。
-constexpr U8 GIMBAL_GPIO[2] = {25, 26};
-constexpr U8 GIMBAL_LEDC_CH[2] = {0, 1};
-constexpr U8 GIMBAL_LEDC_TIMER = kLedcTimerShared;
+//! US 上級開傘 SG90（ChuteServoDriver base 0x3200）— CHUTE_US
+//! PINMAP §4：GPIO4，LEDC ch 0，timer 0，50 Hz。上級雲台已取消（PINMAP §1），舊雲台常數已移除。
+constexpr U8 CHUTE_GPIO = 4;
+constexpr U8 CHUTE_LEDC_CH = 0;
+constexpr U8 CHUTE_LEDC_TIMER = kLedcTimerShared;
 
 }  // namespace ServoPwmPins
 }  // namespace Components

@@ -49,3 +49,6 @@ register_fprime_module(
         Fw_Logger
         ${LINK_DRIVER_DEP}
 )
+
+# M1：ESP32-S3 腳位表編譯期選 UsMcu（Components/MCU/Platform/Esp32S3Pins.hpp 的 Board 別名）
+target_compile_definitions(${FPRIME_CURRENT_MODULE} PUBLIC MCU_ESP32S3_STAGE_US=1)

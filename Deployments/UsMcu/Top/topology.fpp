@@ -8,7 +8,7 @@ module UsMcu {
   }
 
   @ US 飛控 MCU — SIL 拓樸（Linux）。不含 Controller／ActuatorMgr／尾翼 ServoDriver，
-  @ 不負責級間分離（gate A9）。只管上級自己的傘、紀錄、相機、雲台。
+  @ 不負責級間分離（gate A9）。只管上級自己的傘、紀錄、相機。
   deployment topology UsMcu {
 
     import CdhCore.Subtopology
@@ -30,6 +30,7 @@ module UsMcu {
     instance usDht22
     instance sdLogger
     instance nvFlags
+    instance chuteServoDriverSim
 
     instance tlmSend
     instance comQueue
@@ -72,7 +73,8 @@ module UsMcu {
 
       rateGroupDriver.CycleOut[Ports_RateGroups.rg1kHz] -> rg1kHz.CycleIn
       rg1kHz.RateGroupMemberOut[0] -> flightMode.schedIn
-      rg1kHz.RateGroupMemberOut[1] -> platform.schedIn
+      rg1kHz.RateGroupMemberOut[1] -> chuteServoDriverSim.schedIn
+      rg1kHz.RateGroupMemberOut[2] -> platform.schedIn
 
       rateGroupDriver.CycleOut[Ports_RateGroups.rg100Hz] -> rg100Hz.CycleIn
       rg100Hz.RateGroupMemberOut[0] -> usMpu6050.schedIn
@@ -99,9 +101,8 @@ module UsMcu {
       flightMode.phaseGetOut -> nvFlags.phaseGet
       flightMode.phaseSetOut -> nvFlags.phaseSet
 
-      # 待接（見 README「還沒接的」）：
-      #   gimbalServoDriver（0x3200）
-      #   上級開傘驅動（FM-IN-7）
+      # S2：上級開傘 SG90（FM-IN-7）。FlightMode 的上級開傘計時到了，chuteCmdOut 送 ChuteCmd(stage=US)
+      flightMode.chuteCmdOut -> chuteServoDriverSim.cmdIn
     }
 
     connections UsRecord {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PlatformCore 主機測試（不需 F´）
+# PlatformCore＋Esp32S3Pins 主機測試（不需 F´）
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
@@ -17,3 +17,16 @@ echo "== PlatformCore host（CXX=$CXX）=="
 $CXX -std=c++14 -Wall -Wextra -Werror -O0 -I"$ROOT" \
   "$HERE/PlatformCore.cpp" "$HERE/test/PlatformCoreTest.cpp" -o "$OUT"
 "$OUT"
+
+# M1：ESP32-S3 腳位表，三種編譯各跑一次（不選級／選 DsMcu／選 UsMcu）
+for stage in NONE DS US; do
+  DEF=""
+  [ "$stage" = DS ] && DEF="-DMCU_ESP32S3_STAGE_DS=1"
+  [ "$stage" = US ] && DEF="-DMCU_ESP32S3_STAGE_US=1"
+  OUTP="${TMPDIR:-/tmp}/mcu_esp32s3_pins_test_${stage}"
+  echo "== Esp32S3Pins host（選級 ${stage}，CXX=$CXX）=="
+  # shellcheck disable=SC2086
+  $CXX -std=c++14 -Wall -Wextra -Werror -O0 $DEF -I"$ROOT" \
+    "$HERE/test/Esp32S3PinsTest.cpp" -o "$OUTP"
+  "$OUTP"
+done
