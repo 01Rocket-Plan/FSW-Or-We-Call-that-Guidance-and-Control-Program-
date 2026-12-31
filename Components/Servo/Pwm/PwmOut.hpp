@@ -25,7 +25,7 @@ struct PwmOutChannel {
 //! 相容舊名
 using ServoPwmChannel = PwmOutChannel;
 
-//! 抽象 PwmOut（最多 4 路／實例；雲台用前 2 路）
+//! 抽象 PwmOut（最多 4 路／實例）
 class PwmOut {
  public:
   static constexpr U8 kMaxChannels = 4;
