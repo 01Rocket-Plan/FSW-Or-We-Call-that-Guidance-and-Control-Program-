@@ -445,6 +445,73 @@ static void testRecoveryFlush() {
   }
 }
 
+// Issue #71：墊上零偏平均與對準後的零偏追蹤都必須使用中位數濾波後的陀螺。
+// 每軸分開測連續 1 拍、2 拍爆值（奇軸用負向），與沒有爆值的對照組逐拍比對。
+static void testBiasAverageFiltered() {
+  std::printf("ST-EST-BIAS-AVERAGE-FILTERED（Issue #71）\n");
+  const float f0[3] = {G, 0, 0};
+  const float w[3] = {0.002f, -0.001f, 0.0005f};
+  for (int axis = 0; axis < 3; ++axis) {
+    for (int run = 1; run <= 2; ++run) {
+      Sim s, ref;
+      s.est.setOnPad(true);
+      ref.est.setOnPad(true);
+      for (int k = 1; k <= 600 && !s.est.diag().aligned; ++k) {
+        float v[3] = {w[0], w[1], w[2]};
+        if (k >= 200 && k < 200 + run) v[axis] += (axis % 2 == 0) ? 0.5f : -0.5f;
+        s.tick(f0, v);
+        ref.tick(f0, w);
+      }
+      CHECK(s.est.diag().aligned && ref.est.diag().aligned, "對準完成");
+      for (int i = 0; i < 3; ++i) {
+        CHECK(std::fabs(s.est.diag().gyroBias_rads[i] - w[i]) < 1e-6f, "零偏平均不受 1～2 拍爆值影響");
+        CHECK(std::fabs(s.est.diag().gyroBias_rads[i] - ref.est.diag().gyroBias_rads[i]) < 1e-6f,
+              "零偏平均與無爆值對照一致");
+      }
+    }
+  }
+}
+
+static void testBiasTrackingFiltered() {
+  std::printf("ST-EST-BIAS-TRACKING-FILTERED（Issue #71）\n");
+  const float f0[3] = {G, 0, 0};
+  const float w[3] = {0.002f, -0.001f, 0.0005f};
+  const float wDrift[3] = {0.004f, -0.003f, 0.0025f};
+  // 小爆值落在靜止門檻內，大爆值超出靜止門檻；兩者都不該改變零偏追蹤。
+  const float amplitudes[2] = {0.02f, 0.5f};
+  for (int axis = 0; axis < 3; ++axis) {
+    for (int run = 1; run <= 2; ++run) {
+      for (int amp = 0; amp < 2; ++amp) {
+        Sim s, ref;
+        s.est.setOnPad(true);
+        ref.est.setOnPad(true);
+        for (int k = 0; k < 600; ++k) {
+          s.tick(f0, w);
+          ref.tick(f0, w);
+        }
+        CHECK(s.est.diag().aligned && ref.est.diag().aligned, "前提：已對準");
+        const float initial = s.est.diag().gyroBias_rads[axis];
+        for (int k = 0; k < 100; ++k) {
+          s.tick(f0, wDrift);
+          ref.tick(f0, wDrift);
+        }
+        CHECK(std::fabs(s.est.diag().gyroBias_rads[axis] - initial) > 1e-5f, "前提：對準後零偏仍在追蹤");
+        bool same = true;
+        for (int k = 0; k < 20; ++k) {
+          float v[3] = {wDrift[0], wDrift[1], wDrift[2]};
+          if (k < run) v[axis] += (axis % 2 == 0) ? amplitudes[amp] : -amplitudes[amp];
+          s.tick(f0, v);
+          ref.tick(f0, wDrift);
+          for (int i = 0; i < 3; ++i) {
+            if (!(std::fabs(s.est.diag().gyroBias_rads[i] - ref.est.diag().gyroBias_rads[i]) < 1e-8f)) same = false;
+          }
+        }
+        CHECK(same, "對準後零偏追蹤不受 1～2 拍爆值影響（爆值當拍與之後都同對照組）");
+      }
+    }
+  }
+}
+
 int main() {
   testPadAlign();
   testTiltAlign();
@@ -456,6 +523,8 @@ int main() {
   testMedianWindow();
   testGyroMedianIntegration();
   testRecoveryFlush();
+  testBiasAverageFiltered();
+  testBiasTrackingFiltered();
   if (g_fail) {
     std::printf("EstimatorCore: FAIL (%d)\n", g_fail);
     return 1;
