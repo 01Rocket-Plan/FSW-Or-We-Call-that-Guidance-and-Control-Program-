@@ -36,12 +36,11 @@ FlightMode 中止指令來源 PIL 接（FM-04）            ← FM-20 已填（I
 Platform 開機 reset=POWER_ON
 UsDht22Sim OFF -> INIT -> SELFTEST
 UsMpu6050Sim READY
-UsMpu6050Sim FAULT reason=3   # 靜置讀值連續 stuckN（預設 50）筆，核心既有行為
 UsMcu sdLogger writeCount=51 dropCount=0 sdBusyCount=0 mediaBytes=2632
 ```
 `rg100Hz` 沒有 `RateGroupCycleSlip`／沒有因 SD 寫入造成的逾時；`QueueFullDrop`＝0。本機上看過 `Platform` 的 1 kHz `LoopOverrun` 與偶發 `rg1kHz` `RateGroupCycleSlip`（既有主機時序，DsMcu 也有）。
 
-SIL 預設 MPU 讀值是靜置（accel Z＝2048 LSB＝1 g、gyro＝0），所以大約 0.5 s 有效樣本後會進 `FAULT_STUCK`。要用飛行剖面請呼叫 `MpuSimDevice::setTruth`／`UsMpu6050Sim::setTruth` 餵變化中的原始值。`UsMpu6050Sim` 只把 `valid` 樣本送到 `mpuOut`，避免自測／FAULT 期間刷 `SeqGap`。
+SIL 預設 MPU 讀值是靜置（accel Z＝2048 LSB＝1 g、gyro＝0），但 `MpuSimDevice` 現在預設會疊加決定性的微小 LSB 雜訊，所以靜置時會維持 `UsMpu6050Sim READY`，不會再出現 `FAULT reason=3`（2027-01-01 stuck 修正；上面 3 s 紀錄是修正前的舊輸出）。要模擬卡死請呼叫 `MpuSimDevice::setFrozen(true)`；要回到舊的完全固定輸出請呼叫 `setNoise(false)`，這兩種情況約 0.51 s 後會進 `FAULT_STUCK`。要用飛行剖面請呼叫 `MpuSimDevice::setTruth`／`UsMpu6050Sim::setTruth` 餵變化中的原始值。`UsMpu6050Sim` 只把 `valid` 樣本送到 `mpuOut`，避免自測／FAULT 期間刷 `SeqGap`。
 
 ## 上級開傘（S2）
 

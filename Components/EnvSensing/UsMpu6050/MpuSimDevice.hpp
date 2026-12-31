@@ -1,5 +1,7 @@
 // MpuSimDevice：MPU6050 暫存器層模擬（給 UsMpu6050Sim 與 host 測試）
 // 預設靜置：accel Z = 2048 LSB ＝ ±16 g 檔的 1 g，gyro = 0。
+// 靜置時疊加決定性的微小 LSB 雜訊（accel 各軸 ±1、gyro 各軸 ±2、溫度 ±3 LSB），
+// 模擬真實 MEMS 靜置時仍有的底噪；凍結模式（setFrozen(true)）則輸出完全不變的區塊。
 // setTruth(accel_raw[3], gyro_raw[3]) 餵入原始 ADC，讓 mpu6050_core 走完整讀取路徑。
 #ifndef ENVSENSING_MPUSIMDEVICE_HPP
 #define ENVSENSING_MPUSIMDEVICE_HPP
@@ -19,7 +21,15 @@ class MpuSimDevice {
     std::memset(accelRaw_, 0, sizeof(accelRaw_));
     std::memset(gyroRaw_, 0, sizeof(gyroRaw_));
     accelRaw_[2] = 2048;  // 1 g at ACCEL_FS_16G (2048 LSB/g)
+    noise_ = true;
+    frozen_ = false;
+    rng_ = 0x2545F491u;
   }
+
+  //! 是否疊加靜置 LSB 雜訊（預設 true）。
+  void setNoise(bool on) { noise_ = on; }
+  //! 凍結：每次讀出完全相同的原始區塊（模擬感測器輸出卡死）。
+  void setFrozen(bool on) { frozen_ = on; }
 
   //! 餵入感測器原生軸原始值（與 MPU_ACCEL_XOUT_H / GYRO_XOUT_H 相同的 int16）。
   void setTruth(const int16_t accel_raw[3], const int16_t gyro_raw[3]) {
@@ -65,6 +75,16 @@ class MpuSimDevice {
       a[0] = 32000;
     }
     if (reg == 0x3B && len >= 14) {
+      int16_t temp = 0;
+      if (noise_ && !frozen_) {
+        for (int i = 0; i < 3; ++i) {
+          a[i] = static_cast<int16_t>(a[i] + nextNoise(1));
+          g[i] = static_cast<int16_t>(g[i] + nextNoise(2));
+        }
+        temp = static_cast<int16_t>(nextNoise(3));
+      }
+      data[6] = static_cast<uint8_t>((temp >> 8) & 0xFF);
+      data[7] = static_cast<uint8_t>(temp & 0xFF);
       for (int i = 0; i < 3; ++i) {
         data[2 * i] = static_cast<uint8_t>((a[i] >> 8) & 0xFF);
         data[2 * i + 1] = static_cast<uint8_t>(a[i] & 0xFF);
@@ -91,7 +111,15 @@ class MpuSimDevice {
     return static_cast<MpuSimDevice*>(ctx)->readReg(a, r, d, n);
   }
 
+  int16_t nextNoise(int amp) {
+    rng_ ^= rng_ << 13; rng_ ^= rng_ >> 17; rng_ ^= rng_ << 5;
+    return static_cast<int16_t>(static_cast<int>(rng_ % static_cast<uint32_t>(2 * amp + 1)) - amp);
+  }
+
   uint8_t inject_;
+  bool noise_;
+  bool frozen_;
+  uint32_t rng_;
   int16_t accelRaw_[3];
   int16_t gyroRaw_[3];
 };
