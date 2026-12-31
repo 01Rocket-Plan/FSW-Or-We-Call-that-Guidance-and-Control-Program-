@@ -337,7 +337,7 @@ void test_gps_codec_roundtrip() {
   p.alt_mm = 123456;
   p.fixType = 3;
   p.sats = 12;
-  p.hAcc_cm = 250;
+  p.hdop_x100 = 250;
   uint8_t buf[GpsPack::kPayloadBytes];
   const size_t n = GpsPack::encode(p, buf, sizeof(buf));
   assert(n == GpsPack::kPayloadBytes);
@@ -349,7 +349,7 @@ void test_gps_codec_roundtrip() {
   assert(q.alt_mm == p.alt_mm);
   assert(q.fixType == p.fixType);
   assert(q.sats == p.sats);
-  assert(q.hAcc_cm == p.hAcc_cm);
+  assert(q.hdop_x100 == p.hdop_x100);
 }
 
 void test_rate_div_zero_disables() {
@@ -513,28 +513,28 @@ void test_gps_from_rad_and_meters() {
   assert(p.alt_mm >= 123455 && p.alt_mm <= 123457);
   assert(p.fixType == 2u);
   assert(p.sats == 11u);
-  assert(p.hAcc_cm == 125u);
+  assert(p.hdop_x100 == 125u);
   uint8_t buf[GpsPack::kPayloadBytes]{};
   assert(GpsPack::encode(p, buf, sizeof(buf)) == GpsPack::kPayloadBytes);
   GpsPack::Pack q{};
   assert(GpsPack::decode(buf, sizeof(buf), q));
   assert(q.lat_1e7 == p.lat_1e7 && q.lon_1e7 == p.lon_1e7 && q.alt_mm == p.alt_mm);
-  assert(q.fixType == p.fixType && q.sats == p.sats && q.hAcc_cm == p.hAcc_cm);
+  assert(q.fixType == p.fixType && q.sats == p.sats && q.hdop_x100 == p.hdop_x100);
 }
 
 // GpsPack::fromRadAndMeters：NaN／無窮大／超界夾住，無 UB
 void test_gps_from_rad_and_meters_nan_and_clamp() {
   const GpsPack::Pack nanP =
       GpsPack::fromRadAndMeters(std::nan(""), std::nan(""), std::nanf(""), 0u, 0u, std::nanf(""));
-  assert(nanP.lat_1e7 == 0 && nanP.lon_1e7 == 0 && nanP.alt_mm == 0 && nanP.hAcc_cm == 0);
+  assert(nanP.lat_1e7 == 0 && nanP.lon_1e7 == 0 && nanP.alt_mm == 0 && nanP.hdop_x100 == 0);
   const GpsPack::Pack hiP = GpsPack::fromRadAndMeters(100.0, -100.0, 1e12f, 2u, 20u, 9999.0f);
   assert(hiP.lat_1e7 == 900000000);
   assert(hiP.lon_1e7 == -1800000000);
   assert(hiP.alt_mm == 2000000000);
-  assert(hiP.hAcc_cm == 65535u);
+  assert(hiP.hdop_x100 == 65535u);
   const GpsPack::Pack negHdop = GpsPack::fromRadAndMeters(0.0, 0.0, -50.0f, 1u, 4u, -2.5f);
   assert(negHdop.alt_mm == -50000);
-  assert(negHdop.hAcc_cm == 0u);
+  assert(negHdop.hdop_x100 == 0u);
 }
 
 static int TlmSendLegacyMain() {

@@ -14,7 +14,7 @@
 //     [8..11]  I32 高度 mm
 //     [12]     U8 fix 型態
 //     [13]     U8 衛星數
-//     [14..15] U16 水平精度 cm
+//     [14..15] U16 hdop×100（無單位的水平精度因子 hdop 乘 100；不是水平精度 cm）
 //
 // 風格同 Components/Wireless/Ports/LogicalPacket.hpp：namespace Components::CorePack／GpsPack。
 // ======================================================================
@@ -112,7 +112,7 @@ struct Pack {
   int32_t alt_mm = 0;    //!< 高度 mm
   uint8_t fixType = 0;   //!< fix 型態
   uint8_t sats = 0;      //!< 衛星數
-  uint16_t hAcc_cm = 0;  //!< 水平精度 cm
+  uint16_t hdop_x100 = 0;  //!< hdop×100（無單位 hdop 乘 100）
 };
 
 inline void putU32(uint8_t* out, size_t off, uint32_t v) {
@@ -137,8 +137,8 @@ inline uint16_t getU16(const uint8_t* in, size_t off) {
 }
 
 //! 由 RocketTypes::GnssFix 欄位（rad／m／hdop）轉成 GpsPack::Pack。
-//! NaN／無窮大安全轉為 0；超範圍夾住，避免 double→int32 未定義行為。
-//! 注意：GnssFix 帶的是無單位 hdop 而非水平精度 cm，[14..15] 暫填 clamp(round(hdop * 100), 0, 65535)（NaN／負值填 0）。
+//! 緯度／經度／高度為 NaN 時轉為 0，無窮大與超範圍夾在上下限，避免 double→int32 未定義行為。
+//! [14..15] 依定義填 hdop×100＝clamp(round(hdop * 100), 0, 65535)（hdop 為 NaN／≤0 時填 0）。
 inline Pack fromRadAndMeters(double lat_rad, double lon_rad, float altMsl_m, uint8_t fixType, uint8_t sats,
                              float hdop) {
   Pack p{};
@@ -156,10 +156,10 @@ inline Pack fromRadAndMeters(double lat_rad, double lon_rad, float altMsl_m, uin
   p.sats = sats;
   const double hd = static_cast<double>(hdop);
   if (hd != hd || hd <= 0.0) {
-    p.hAcc_cm = 0u;
+    p.hdop_x100 = 0u;
   } else {
     const double scaled = hd * 100.0;
-    p.hAcc_cm = (scaled >= 65535.0) ? 65535u : static_cast<uint16_t>(scaled + 0.5);
+    p.hdop_x100 = (scaled >= 65535.0) ? 65535u : static_cast<uint16_t>(scaled + 0.5);
   }
   return p;
 }
@@ -172,7 +172,7 @@ inline size_t encode(const Pack& p, uint8_t* out, size_t cap) {
   putU32(out, 8, static_cast<uint32_t>(p.alt_mm));
   out[12] = p.fixType;
   out[13] = p.sats;
-  putU16(out, 14, p.hAcc_cm);
+  putU16(out, 14, p.hdop_x100);
   return kPayloadBytes;
 }
 
@@ -184,7 +184,7 @@ inline bool decode(const uint8_t* in, size_t len, Pack& p) {
   p.alt_mm = static_cast<int32_t>(getU32(in, 8));
   p.fixType = in[12];
   p.sats = in[13];
-  p.hAcc_cm = getU16(in, 14);
+  p.hdop_x100 = getU16(in, 14);
   return true;
 }
 
