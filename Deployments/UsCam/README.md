@@ -34,5 +34,10 @@ tools/verify/fprime_verify.sh --run 5 Components/Camera/CamTypes Components/Came
 - 分支 `camera/EdwardWang-Claude/ov3640-alt` 的 OV3640 不改（它能出 JPEG）。
 
 ## 還沒定
-- 雲台 2×SG90 在 UsMcu（`gimbalServoDriver` 0x3200），不在這塊板子。
+- 上級雲台已取消（PINMAP §1）。UsMcu 上的伺服是上級開傘 SG90（`ChuteServoDriver` 0x3200，GPIO4），不在這塊板子。
 - CamLink（UsMcu ↔ 相機板）指令鏈路、腳位：ESP32 平台 PR 的全箭腳位表。
+
+## WiFi 節點（預留，尚未接線）
+- 依 [docs/hardware/PINMAP.md](../../docs/hardware/PINMAP.md)，上級相機定案硬體是 **XIAO ESP32S3**；本部署目前仍是 OV7670 的 SIL，相機硬體改版由相機組負責。
+- WiFi 節點表（[Components/Wireless/WifiDriver/README.md](../../Components/Wireless/WifiDriver/README.md)）已預留 UsCam：靜態 IP `192.168.4.14`，地面 UDP 埠 `4214`，地面 AP `192.168.4.1`。
+- 本部署拓樸尚未加入 WiFi 驅動，也不會傳送 WiFi 資料；接線留待後續處理。上方影像連線不變。

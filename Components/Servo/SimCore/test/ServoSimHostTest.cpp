@@ -114,14 +114,13 @@ static void tServoUv() {
   for (int i = 0; i < 100; i++) r.core.uvIn(UvState::UV_CRITICAL);  // 同一級重複送 → 不再記
   CHECK(r.sink.uv == 1);
 }
-static void tGimbalTwoCh() {
+static void tGimbalRemoved() {
+  // 上級雲台已取消（PINMAP §1，S2）：SG90 + GIMBAL 不再允許，即使 channel_count=2 也 FAULT
   g_cases++; SRig r(2);
   r.p.model = ServoModel::SG90; r.p.role = ServoRole::GIMBAL; r.core.configure(r.p);
   r.boot();
-  r.cmd(1, 1600, 1400, 900, 2500); r.run(1);
-  CHECK(r.sink.pwm[0] == 1600 && r.sink.pwm[1] == 1400);
-  CHECK(r.sink.pwm[2] == 0 && r.sink.pwm[3] == 0);  // [2]、[3] 不輸出
-  CHECK(r.sink.clampUsed.empty());                    // 也不夾限、不發事件
+  CHECK(r.core.drvState() == DrvState::FAULT && r.sink.lastFault == FaultReason::MODEL_ROLE_MISMATCH);
+  CHECK(r.sink.mismatch == 1 && r.sink.ready == 0);
 }
 
 // ---------------- SEP ----------------
@@ -249,7 +248,7 @@ static void tServoModelRoleMismatch() {
     CHECK(r.sink.lastFault == FaultReason::MODEL_ROLE_MISMATCH);
     CHECK(r.sink.mismatch == 1 && r.sink.ready == 0);
   }
-  g_cases++; {  // SG90 + GIMBAL but channel_count=4 → FAULT
+  g_cases++; {  // SG90 + GIMBAL（雲台已取消）→ FAULT
     SRig r(4); r.p.model = ServoModel::SG90; r.p.role = ServoRole::GIMBAL; r.core.configure(r.p);
     r.boot();
     CHECK(r.core.drvState() == DrvState::FAULT);
@@ -263,15 +262,18 @@ static void tServoModelRoleMismatch() {
     CHECK(r.sink.lastFault == FaultReason::MODEL_ROLE_MISMATCH);
     CHECK(r.sink.mismatch == 1 && r.sink.ready == 0);
   }
-  g_cases++; {  // SG90 + GIMBAL + 2 → READY
-    SRig r(2); r.p.model = ServoModel::SG90; r.p.role = ServoRole::GIMBAL; r.core.configure(r.p);
+  g_cases++; {  // SG90 + CHUTE 不是 ServoDriver 的角色（開傘用 ChuteServoDriver）→ FAULT
+    SRig r(4); r.p.model = ServoModel::SG90; r.p.role = ServoRole::CHUTE; r.core.configure(r.p);
     r.boot();
-    CHECK(r.core.drvState() == DrvState::READY && r.sink.ready == 1 && r.sink.mismatch == 0);
+    CHECK(r.core.drvState() == DrvState::FAULT && r.sink.mismatch == 1);
+  }
+  g_cases++; {  // ServoRole 數值：TAIL=0、GIMBAL=1（保留）、SEP=2、CHUTE=3
+    CHECK(static_cast<int>(ServoRole::GIMBAL) == 1 && static_cast<int>(ServoRole::CHUTE) == 3);
   }
 }
 
 int main() {
-  tServoHandshake(); tServoFault(); tServoClamp(); tServoSeq(); tServoLockNeutral(); tServoBootLockedNoEvent(); tServoTimeout(); tServoTimeoutEdges(); tServoUv(); tGimbalTwoCh();
+  tServoHandshake(); tServoFault(); tServoClamp(); tServoSeq(); tServoLockNeutral(); tServoBootLockedNoEvent(); tServoTimeout(); tServoTimeoutEdges(); tServoUv(); tGimbalRemoved();
   tServoModelRoleMismatch();
   tSepHandshake(); tSepFireOnce(); tSepNvPersist(); tSepNvWriteFail(); tSepSeqAndInvalid(); tSepNoTimeoutAndUv(); tSepTwoOnly();
   tSepModelRoleMismatch();

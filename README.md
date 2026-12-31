@@ -20,15 +20,15 @@
 | 箭體 | 外徑 90 mm（OD90）、內徑 80 mm（ID80），長 1.1 m；發動機 CTI Pro24-3G 外殼、74F85 藥柱 | 已完整標示 OD90／ID80；本 README 原本寫的 Ø80 是內徑 |
 | DS／US 飛控 MCU | 都用 ESP32-S3（ESP32-S3-DevKitC-1-N8R8；正式硬體為自製 PCB，模組 ESP32-S3-WROOM-1-N8R8） | 只有 Linux SIL，ESP32 版未做 |
 | 箭地鏈路 | **WiFi 主鏈**（地面 AP＋固定 IP STA、UDP）；LoRa **全面棄用**；BLE 保留為現有備用選項。日後若需要長距離鏈路，優先考慮藍牙或 nRF（法規考量） | `LINK_PHY` 預設 `WIFI`；LoRa 驅動與 `LINK_PHY=LORA` 程式尚在，**待無線組另開 PR 移除** |
-| WiFi 節點 | 4 個：DsMcu、UsMcu、DsCam、UsCam（上級相機 XIAO ESP32S3 也連 WiFi） | 已採用 DsMcu .11、UsMcu .12、DsCam .13、UsCam .14（埠 4211～4214）；`WifiDriver/README.md` 尚待補上 UsCam |
+| WiFi 節點 | 4 個：DsMcu、UsMcu、DsCam、UsCam（上級相機 XIAO ESP32S3 也連 WiFi） | 已採用 DsMcu .11、UsMcu .12、DsCam .13、UsCam .14（埠 4211～4214）；`WifiDriver/README.md` 已補上 UsCam；目前只有 `DsMcu` 部署接了無線下行鏈，`UsMcu`、`DsCam`、`UsCam` 的部署接線待做 |
 | 尾翼舵機 | 4×SG90（下級尾段） | SG90 ×4，一致 |
 | 級間分離 | 2×MG92B，左右各一，分離時往外轉 5～10°；控制方式照舊設定 | S1：程式已改為 2×MG92B（SEP_L／SEP_R，GPIO15／16，LEDC ch 4／5，遮罩 0x03，不錯開）；尾翼 SG90 改 GPIO4–7；LEDC 改 ESP32-S3 low-speed。`Components/MCU/FlightMode/` 的 README 與註解仍寫 MG996R ×3、錯開，屬過時文字，由 MCU 組另改（FlightMode 邏輯不動） |
 | 下級降落傘 | 無作動器，分離時由脆弱繩扯出 | FlightMode 仍會發下級開傘指令，沒有硬體接收端（不改 FlightMode） |
-| 上級降落傘 | 1×SG90，依計時器開傘：舵機轉開後上蓋由右下往左上翻、扯掉左邊舌片，彈簧頂出上級上半部並拉出傘；上級兩段最後靠繩子吊在一起返回 | 尚無上級開傘驅動 |
+| 上級降落傘 | 1×SG90，依計時器開傘：舵機轉開後上蓋由右下往左上翻、扯掉左邊舌片，彈簧頂出上級上半部並拉出傘；上級兩段最後靠繩子吊在一起返回 | S2：`ChuteServoDriver`（UsMcu GPIO4，LEDC ch 0）；SIL 拓樸已接 `flightMode.chuteCmdOut → chuteServoDriverSim.cmdIn` |
 | 分離偵測 | 不新增分離偵測開關；沿用現有邏輯與參數 | 不變 |
 | 感測器 | DS ICM-20948、DS BME680、US MPU6050，皆為 I2C | 一致，部分尚未接線 |
 | SD 紀錄 | 上下級都有 SD 卡，兩級都用 SPI | `SdLogger` 已支援 DS_LOG／US_LOG；硬體 SPI 後端待接 |
-| 上級雲台 | 取消 | 仍有雲台 2×SG90 的定義，**待移除** |
+| 上級雲台 | 取消 | S2：雲台實例與腳位已移除；`ServoRole.GIMBAL` 只保留數值 |
 | GNSS | 上下級正式 PCB 各有一顆，皆接 UART1 GPIO17／18；先沿用 TEL0157，各級型號待定 | `GnssDriver`（TEL0157），尚未接線 |
 | 下級相機 DsCam | XIAO ESP32S3，尾端外掛 | DsCam 部署仍假設 ESP32-CAM（OV2640），**待相機組改為 XIAO ESP32S3** |
 | 上級相機 | XIAO ESP32S3，上級底部朝下 | 仍寫 OV7670，**待相機組改** |

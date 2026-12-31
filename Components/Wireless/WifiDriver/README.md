@@ -1,10 +1,10 @@
 # WifiDriver（100 m 任務 WiFi 主鏈驅動）
 
 - Base ID：`0x8900`；Sim `WifiDriverSim` `0x8980`（＝+0x80）
-- 定位：2026-12-18 決定將 100 m 任務的箭地鏈路由 LoRa 改為一般 WiFi。建置時透過 `LINK_PHY` 選擇載體（**預設 `WIFI`**），LoRa（`RfDriver`，`0x8400`）與 BLE（`BleDriver`，`0x8800`）驅動保留可選。
+- 定位：2026-12-18 決定將 100 m 任務的箭地鏈路由 LoRa 改為一般 WiFi。建置時透過 `LINK_PHY` 選擇載體（**預設 `WIFI`**）。**LoRa 已全面棄用**；LoRa 驅動（`RfDriver`，`0x8400`）與 `LINK_PHY=LORA` 建置選項目前仍在，待無線組另開 PR 移除。BLE（`BleDriver`，`0x8800`）保留為現有備用選項。
 - 同一套驅動是通用 UDP 資料報管道，**不解析或改寫幀內容**。
 
-## 網路架構（地面 AP＋三個 STA）
+## 網路架構（地面 AP＋四個 STA）
 
 - **地面站**：WiFi AP（路由器），預設 IP `192.168.4.1`（可設定）。
 - **箭上與相機 ESP32**：STA 客戶端，使用**固定靜態 IP**（`staticIp != 0` 時關閉 DHCP；設為 0 則沿用 DHCP），並各自把遙測送到地面站上**不同的 UDP 埠**，地面端以目的埠區分來源節點。
@@ -12,14 +12,15 @@
 - **RX 逐包邊界**：RX 採固定槽位環形緩衝（4 槽 × 512 B，零堆積配置），`readBytes()` 每次最多彈出一包完整資料報，絕不把多包小資料報黏成一包；超長或槽滿時整包丟棄並計入 `RxOverflowDrops`。
 - **IPv4 參數位元組序**：`peerIp`、`staticIp`、`subnetMask`、`gatewayIp` 皆以主機整數大端四段 `(a<<24)|(b<<16)|(c<<8)|d` 存放（例如 `192.168.4.1`＝`0xC0A80401`、`255.255.255.0`＝`0xFFFFFF00`）。`staticIp != 0` 時會驗證連續合法遮罩、不可為網段／廣播位址，且若有設閘道則須與 `staticIp` 同子網且不相等；不合法設定會被拒絕並保留原本安全設定。
 
-### 暫定 IP 與埠表（暫定，待確認；全部做成參數）
+### IP 與埠表（依 [docs/hardware/PINMAP.md](../../../docs/hardware/PINMAP.md) §6；全部做成參數）
 
-| 節點 | 對應部署 | 角色 | 靜態 IP（暫定） | 地面 UDP 埠（暫定） |
+| 節點 | 對應部署 | 角色 | 靜態 IP | 地面 UDP 埠 |
 |---|---|---|---|---|
 | 地面站 | — | AP | 192.168.4.1 | 見右欄，每個客戶端一個埠 |
-| 下級 ESP32 | `DsMcu` | STA | 192.168.4.11 | 4211 |
-| 上級 ESP32 | `UsMcu` | STA | 192.168.4.12 | 4212 |
-| 相機 ESP32-CAM | `DsCam` | STA | 192.168.4.13 | 4213 |
+| 下級 ESP32-S3 | `DsMcu` | STA | 192.168.4.11 | 4211 |
+| 上級 ESP32-S3 | `UsMcu` | STA | 192.168.4.12 | 4212 |
+| 下級相機 XIAO ESP32S3 | `DsCam` | STA | 192.168.4.13 | 4213 |
+| 上級相機 XIAO ESP32S3 | `UsCam` | STA | 192.168.4.14 | 4214 |
 
 ## 如何選擇載體（`LINK_PHY`）
 
@@ -29,7 +30,7 @@
 # 預設 WiFi（WifiDriverSim, 0x8980）
 cmake .. -DLINK_PHY=WIFI
 
-# 切回 LoRa（RfDriverSim, 0x8480）
+# LoRa（RfDriverSim, 0x8480）：已全面棄用，僅為現存選項，待另開 PR 移除
 cmake .. -DLINK_PHY=LORA
 
 # BLE（目前 BleDriverSim 尚無 F´ 外殼，選擇會明確建置失敗）
@@ -55,9 +56,9 @@ SSID／密碼只由 `IWifiCredStore`（真機由平台從 NVS 或外部設定實
 
 ## 其他節點日後接法
 
-目前五個 SIL 部署中只有 `DsMcu` 有無線下行鏈。日後 `UsMcu` 或 `DsCam` 接上無線驅動時：
+目前五個 SIL 部署中只有 `DsMcu` 有無線下行鏈。`UsMcu`、`DsCam` 與 `UsCam` 的部署接線都尚未完成；上表為它們預留 IP 與埠（`UsCam` 為 `192.168.4.14`＝`0xC0A8040E`，埠 `4214`）。`UsCam` 部署目前仍使用 OV7670 模擬驅動，改為 XIAO ESP32S3 由相機組負責。倉庫內目前沒有地面端「埠 → 節點」的對照程式。日後 `UsMcu`、`DsCam` 或 `UsCam` 接上無線驅動時：
 - 沿用相同的 `linkDriver` 與 `LINK_PHY` 機制；
-- 依上表調整該部署的 `staticIp`、`localPort` 與 `peerPort` 參數（`UsMcu`：`192.168.4.12`／`4212`；`DsCam`：`192.168.4.13`／`4213`），`peerIp` 與 `gatewayIp` 均指向地面 AP（`192.168.4.1`）。
+- 依上表調整該部署的 `staticIp`、`localPort` 與 `peerPort` 參數（`UsMcu`：`192.168.4.12`／`4212`；`DsCam`：`192.168.4.13`／`4213`；`UsCam`：`192.168.4.14`／`4214`），`peerIp` 與 `gatewayIp` 均指向地面 AP（`192.168.4.1`）。
 
 ## 自測
 
