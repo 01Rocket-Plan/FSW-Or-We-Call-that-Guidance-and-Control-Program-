@@ -16,7 +16,7 @@ tools/sil/build_mcu_sil.sh --run 3              # 建 DsMcu＋UsMcu，各跑 3 �
 | 群組 | 成員（依序） |
 |---|---|
 | **rg1kHz** | `silImuFeed` → `estimator` → `flightMode` → `controller` → `actuatorMgr` → `platform`（最後，踢狗） |
-| rg100Hz（Core 0） | `baroDriverSim` → `tlmSend` → `comQueue` → `rfDriverSim`（無線下行鏈，Issue #60） |
+| rg100Hz（Core 0） | `baroDriverSim` → `tlmSend` → `comQueue` → `linkDriver`（預設 `WifiDriverSim`）→ `umbilicalLink`（#37-3，內部節流至 10 Hz） |
 | rg1Hz | `CdhCore.tlmSend`、`FileHandling.fileDownlink`、systemResources、`ComCcsds.comQueue`、`ComCcsds.aggregator`、`CdhCore.cmdDisp`、`CdhCore.health`、`ComCcsds.commsBufferManager`（這裡的 comQueue 是 F´ ComCcsds 子拓樸的實例，不是 rg100Hz 無線下行鏈的 `comQueue`；tlmSend 同理是 CdhCore 的） |
 
 1 kHz 的順序就是資料流：IMU 先出樣本 → 估態 → 模式（用這拍的估態）→ 控制（用這拍的模式）→ 作動 → 踢狗。
@@ -58,7 +58,9 @@ tlmSend ─pktOut[0..3]（P1..P4）─► comQueue.comIn[1..4] ─buffOut─► 
 | tlmSend | Components.TlmSend | 0x8000 |
 | framer | Components.Framer | 0x8100 |
 | comQueue | Components.ComQueue | 0x8200 |
-| rfDriverSim | Components.RfDriverSim（SIL；真機 RfDriver 0x8400） | 0x8480 |
+| linkDriver | Components.WifiDriverSim（預設 `LINK_PHY=WIFI`；`LINK_PHY=LORA` 時為 RfDriverSim `0x8480`） | 0x8980 |
+| uplinkAuth | Components.UplinkAuth（RamAuthNvStore） | 0x8300 |
+| umbilicalLink | Components.UmbilicalLink（#37-3 臍帶外殼） | 0x8500 |
 | CdhCore／ComCcsds／FileHandling | F´ 子拓樸 | 0x01000000／0x02000000／0x05000000 |
 
 ## SIL 實跑結果（3 s）
@@ -77,7 +79,9 @@ Estimator 墊上對準完成 tilt_rad=0.000000       ← 約開機後 0.6 s（0.
 | `actuatorMgr.sepCmdOut → sepServoDriver(Sim)` | 同上 |
 | `imuDriver(Sim) → estimator.imuIn`（取代 silImuFeed） | `EnvSensingBus.fpp` 沒進 CMake（issue） |
 | `powerMonitor／UvState → actuatorMgr.uvIn、flightMode.uvIn` | PowerMonitor 指令 handler 簽名不合 v4.4.1（issue） |
-| `flightMode.modeOut[2..] → umbilicalLink、sdLogger` | UmbilicalLink 外殼還沒寫；SdLogger 可以，下一輪接 |
+| `flightMode.modeOut[3]`／`modeOut[5]` | `modeOut[2]` 已接 `uplinkAuth`、`modeOut[4]` 已接 `umbilicalLink`；`modeOut[3]` 預留給 `MCU/us-nogo-ignition-interlock` 的 `dsBreakwire.modeIn`；`modeOut[5]` 待接 `sdLogger` |
+| `dsBreakwire.usGoOut → umbilicalLink.usGoIn` | 待 `MCU/us-nogo-ignition-interlock` 合併後補 `usGoIn_handler` 並單行接上 |
+| `umbilicalLink.uartOut／uartIn`、`umbilicalLink.bitIn` | 臍帶 UART2（GPIO47／48）依 PINMAP 預留延後處理；BIT 彙整來源尚未接線（`computeReady()` 恆為 `false`，fail-safe） |
 | tlmSend 頻道輸入（tlmIn）、`comQueue.comIn[0]` ← P0 事件來源 | tlmSend 還沒有 tlmIn 埠；P0 事件來源（flightMode／uplinkAuth…）還沒有輸出埠 |
 | 上行：`rfDriverSim.dataOut → deframer → uplinkAuth` | deframer 還沒有、UplinkAuth 外殼還沒寫 |
 | `gnssDriver`、`sdLogger` | 各組模組還沒接進 DsMcu（下一輪） |
