@@ -108,7 +108,7 @@ void SepSimCore::tick() {
       break;
     }
     case DrvState::SELFTEST: {
-      if (!(m_p.model == ServoModel::MG996R && m_p.role == ServoRole::SEP)) {
+      if (!(m_p.model == ServoModel::MG92B && m_p.role == ServoRole::SEP)) {
         m_sink.evModelRoleMismatch(m_p.model, m_p.role);
         enter(DrvState::FAULT, FaultReason::MODEL_ROLE_MISMATCH);
         break;

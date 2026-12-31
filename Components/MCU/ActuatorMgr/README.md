@@ -12,7 +12,7 @@
 ```
 controller ──FinCmd──►┐                 ┌──ServoCmd──► servoDriver（4×SG90 尾翼）
 flightMode ──SepCmd──►│  ActuatorMgr    │
-powerMon ───UvState──►│                 └──SepCmd────► sepServoDriver（MG996R 分離）
+powerMon ───UvState──►│                 └──SepCmd────► sepServoDriver（2×MG92B 分離，左右各一）
 rg1kHz ─────Sched────►┘
 ```
 
@@ -51,8 +51,9 @@ fin_rad[i] ─► 速率限制（10.47 rad/s）─► 限幅 ±30° ─► 舵�
 ## 分離路
 
 - 收 FlightMode 的 `SepCmd`：`valid=false` 或 `seq` 不是新的 → 丟棄（`SepDropped`）。
-- `sepStagger_s = 0`（預設）：整個 mask 同一拍轉出。
-- `sepStagger_s > 0`：照位元順序一顆一顆放，間隔 `sepStagger_s`（SSS §10「三顆 MG996R 錯開 Δ ms」；**Δ 還沒定**）。
+- 分離硬體是 **2×MG92B**，左右各一（PINMAP §1）。只看 bit0 = SEP_L、bit1 = SEP_R（遮罩 0x03），收到後**下一拍左右兩顆同一拍一起轉出**。
+- 錯開邏輯與參數 `sepStagger_s` 已拿掉。
+- FlightMode 仍送遮罩 0x07（FlightMode 不改）；這裡把 bit2 遮掉，轉發出去的是 0x03。只含 bit2 的指令不會轉發。
 - **欠壓不擋分離**（gates：欠壓 → 舵中立、分離不鎖）。
 - fire-once、NV 閂鎖由 `SepServoDriver`＋`NvFlags` 負責，這裡不重做。
 
@@ -75,14 +76,13 @@ ST-ACT-MAP-RATE   第一拍不動、第二拍被速率限制、穩態 0.1 rad �
 ST-ACT-LIMIT      限幅 30° → 1667 µs；連桿比放大撞 1000／2000 硬限
 ST-ACT-DIR-TRIM   dir=−1 反向；trim 疊加
 ST-ACT-LOCK       四種鎖中位原因；UV_WARN 不鎖、UV_SHED 鎖；解鎖平滑起步
-ST-ACT-SEP        valid=false 丟、UV_CRITICAL 仍分離、只送一次、錯開 10 ms 三顆依序
+ST-ACT-SEP        valid=false 丟、UV_CRITICAL 仍分離、0x07 → 轉發 0x03 一次、只有 bit2 不轉發、0x05 → 只剩 0x01
 ActuatorMgrCore: PASS
 ```
 
 ## 待決（請 Edward 定）
 1. `uvLockLevel` 預設 `UV_SHED`（WARN 不鎖）——對嗎？
-2. `sepStagger_s` 的 Δ 要多少？目前 0（同時）。
-3. `usPerRad` 用的是 180° 行程假設，冷測量完要改。
+2. `usPerRad` 用的是 180° 行程假設，冷測量完要改。
 
 ## FM-20 重啟恢復（Issue #81）
-`flushServoStale()`：丟掉過期 FinCmd 與速率限制狀態 → 下一拍鎖中位（`NO_CMD`）、四路回中。**分離路不動**（待送遮罩、SepCmd 序號、錯開計時；測試 `ST-ACT-FM20-FLUSH`）。
+`flushServoStale()`：丟掉過期 FinCmd 與速率限制狀態 → 下一拍鎖中位（`NO_CMD`）、四路回中。**分離路不動**（待送遮罩、SepCmd 序號；測試 `ST-ACT-FM20-FLUSH`）。
