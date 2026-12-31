@@ -22,7 +22,7 @@
 | 箭地鏈路 | **WiFi 主鏈**（地面 AP＋固定 IP STA、UDP）；LoRa **全面棄用**；BLE 保留為現有備用選項。日後若需要長距離鏈路，優先考慮藍牙或 nRF（法規考量） | `LINK_PHY` 預設 `WIFI`；LoRa 驅動與 `LINK_PHY=LORA` 程式尚在，**待無線組另開 PR 移除** |
 | WiFi 節點 | 4 個：DsMcu、UsMcu、DsCam、UsCam（上級相機 XIAO ESP32S3 也連 WiFi） | 已採用 DsMcu .11、UsMcu .12、DsCam .13、UsCam .14（埠 4211～4214）；`WifiDriver/README.md` 尚待補上 UsCam |
 | 尾翼舵機 | 4×SG90（下級尾段） | SG90 ×4，一致 |
-| 級間分離 | 2×MG92B，左右各一，分離時往外轉 5～10°；控制方式照舊設定 | 仍寫 MG996R ×3，**待伺服組改** |
+| 級間分離 | 2×MG92B，左右各一，分離時往外轉 5～10°；控制方式照舊設定 | S1：程式已改為 2×MG92B（SEP_L／SEP_R，GPIO15／16，LEDC ch 4／5，遮罩 0x03，不錯開）；尾翼 SG90 改 GPIO4–7；LEDC 改 ESP32-S3 low-speed。`Components/MCU/FlightMode/` 的 README 已對齊 2×MG92B；程式註解仍有 MG996R ×3、錯開的過時文字，由 MCU 組另改（FlightMode 邏輯不動） |
 | 下級降落傘 | 無作動器，分離時由脆弱繩扯出 | FlightMode 仍會發下級開傘指令，沒有硬體接收端（不改 FlightMode） |
 | 上級降落傘 | 1×SG90，依計時器開傘：舵機轉開後上蓋由右下往左上翻、扯掉左邊舌片，彈簧頂出上級上半部並拉出傘；上級兩段最後靠繩子吊在一起返回 | 尚無上級開傘驅動 |
 | 分離偵測 | 不新增分離偵測開關；沿用現有邏輯與參數 | 不變 |
@@ -83,7 +83,7 @@
 | 看什麼 | 路徑 | 說明 |
 |---|---|---|
 | 尾翼舵機驅動（SG90 ×4） | [`Components/Servo/ServoDriver/`](Components/Servo/ServoDriver/README.md) | DsMcu 尚未接線（`actuatorMgr.servoCmdOut` 待接） |
-| 級間分離舵機（硬體為 MG92B ×2；現有程式仍是 MG996R ×3） | [`Components/Servo/SepServoDriver/`](Components/Servo/SepServoDriver/README.md) | 尚未接線 |
+| 級間分離舵機（MG92B ×2，左右各一） | [`Components/Servo/SepServoDriver/`](Components/Servo/SepServoDriver/README.md) | 尚未接線 |
 | PWM 腳位、LEDC 通道 | [`ServoPwmPins.hpp`](Components/Servo/Pwm/ServoPwmPins.hpp) | |
 | 接線提案 | [`Components/Servo/INTEGRATION.md`](Components/Servo/INTEGRATION.md) | |
 

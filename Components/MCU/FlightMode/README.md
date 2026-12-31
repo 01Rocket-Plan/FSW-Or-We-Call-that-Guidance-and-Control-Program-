@@ -14,8 +14,7 @@
 - **尾翼**：下級 4 片尾翼各一顆 SG90，共 4×SG90。
 - **級間分離**：2×MG92B，左右各一顆（0°／180°），接 DsMcu GPIO15（左）／GPIO16（右）。分離時長臂往外轉 5～10° 釋放上級。舊的 3×MG996R 已過時。
   - FlightMode 仍送出 `sepMask=0x07`（三個軟體通道）。FlightMode 是否改成送出 0x03，**待 Edward 決定**。
-  - 2×MG92B 伺服變更（S1，`Servo/s1-sep-mg92b`）合併前：`ActuatorMgr` 預設將整個 0x07 轉出（`sepStagger_s > 0` 時逐一送出三個軟體通道），`SepServoDriver` 為三路。
-  - S1 合併後：`ActuatorMgr` 與 `SepServoDriver` 都會遮掉 bit2，只保留 0x03（左 bit0、右 bit1），左右兩顆同時動作；S1 也移除了錯開邏輯與參數 `sepStagger_s`。
+  - 2×MG92B 伺服變更（S1，#95）已合併。目前 `ActuatorMgr` 與 `SepServoDriver` 都會遮掉 bit2，只保留 0x03（左 bit0 = GPIO15、右 bit1 = GPIO16），左右兩顆同時動作。錯開邏輯與參數 `sepStagger_s` 已移除。
 - **下級降落傘（DsMcu）沒有作動器**：傘塞在傘艙，由一條可斷的脆弱繩連接上級；級間分離時，脆弱繩把下級傘扯出，同時斷開。
   - FlightMode 仍會照原本的計時發出下級開傘指令（`chuteCmdOut`）並記錄 `ChuteDsCommanded`，**這個指令沒有硬體接收端**，不控制下級傘的實際拉出。是否保留這個指令，**待 Edward 決定**。
 - **上級降落傘**：1×SG90，轉 90°，由 UsMcu 依計時器驅動（GPIO4）。舵機轉開上蓋後，彈簧頂出上級的上半部並拉出上級傘。目前 repo 還沒有上級開傘驅動元件。
@@ -70,7 +69,7 @@
   4. 用新鮮值繼續算（Estimator 的下一個新樣本當第一筆）
 - **刻意保留（不是佇列，是飛行狀態）**：
   - FlightMode：模式、離台／COAST／分離／點火計時、FIRE 閂、待送分離／開傘脈衝、已下令／中止／禁傘記憶（`FmState` 一個欄位都不動）；不丟地面指令（可能是 ABORT）
-  - ActuatorMgr 分離路：待送分離遮罩、SepCmd 序號、錯開計時；NvFlags 閂鎖與已釋放遮罩
+  - ActuatorMgr 分離路：待送分離遮罩、SepCmd 序號；NvFlags 閂鎖與已釋放遮罩
   - Estimator：姿態、垂直 KF（高度／速度）、水平速度積分、陀螺零偏、氣壓基準；Controller：發射參考與目前模式
 - **給地面站**（既有事件機制，沒有新遙測）：看門狗／例外 → `RestartRecovery(reason)`「MCU 斷訊，正在重啟」；
   欠壓 → `RestartCheckPower(reason)`「請檢查接線或電力系統」。Platform 另外照舊發 `Boot`／`AbnormalReset`。

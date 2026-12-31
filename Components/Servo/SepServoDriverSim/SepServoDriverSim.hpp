@@ -1,8 +1,8 @@
-// SepServoDriverSim — Sim shell for SepServoDriver. Base 0x3180. Core: SimCore + Mg996rSimDevice.
+// SepServoDriverSim — Sim shell for SepServoDriver. Base 0x3180. Core: SimCore + Mg92bSimDevice.
 #ifndef COMPONENTS_SEPSERVODRIVERSIM_HPP
 #define COMPONENTS_SEPSERVODRIVERSIM_HPP
 #include "Components/Servo/SepServoDriverSim/SepServoDriverSimComponentAc.hpp"
-#include "Components/Servo/ModelCores/Mg996rSimDevice.hpp"
+#include "Components/Servo/ModelCores/Mg92bSimDevice.hpp"
 #include "Components/Servo/SimCore/ServoSimCore.hpp"
 
 namespace Components {
@@ -36,7 +36,7 @@ class SepServoDriverSim final : public SepServoDriverSimComponentBase,
   F64 now_s();
 
   ServoSim::SepSimCore m_core;
-  Mg996rSimDevice m_mg996rDev;  // SIL shaft-angle slew (datasheet-nominal)
+  Mg92bSimDevice m_mg92bDev;  // SIL shaft-angle slew (datasheet-nominal)
   U16 m_out_us[4];
   U32 m_tick;
   bool m_started;

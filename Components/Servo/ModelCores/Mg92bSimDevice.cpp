@@ -1,20 +1,20 @@
 // =============================================================================
-// Mg996rSimDevice.cpp
+// Mg92bSimDevice.cpp
 // =============================================================================
-#include "Components/Servo/ModelCores/Mg996rSimDevice.hpp"
+#include "Components/Servo/ModelCores/Mg92bSimDevice.hpp"
 
 #include <cmath>
 
 namespace Components {
 
-Mg996rSimDevice::Mg996rSimDevice() : core_() {
+Mg92bSimDevice::Mg92bSimDevice() : core_() {
   for (uint8_t ch = 0; ch < kMaxChannels; ++ch) {
-    commanded_us_[ch] = Mg996rLimits::kNeutralUs;
+    commanded_us_[ch] = Mg92bLimits::kNeutralUs;
     angle_deg_[ch] = 0.0f;  // neutral
   }
 }
 
-void Mg996rSimDevice::setCommandPulseUs(uint8_t ch, uint16_t pulse_us) {
+void Mg92bSimDevice::setCommandPulseUs(uint8_t ch, uint16_t pulse_us) {
   if (ch >= kMaxChannels) {
     return;
   }
@@ -25,7 +25,7 @@ void Mg996rSimDevice::setCommandPulseUs(uint8_t ch, uint16_t pulse_us) {
   (void)clamped;
 }
 
-void Mg996rSimDevice::tick(float dt_s) {
+void Mg92bSimDevice::tick(float dt_s) {
   if (!(dt_s > 0.0f)) {
     return;
   }
@@ -41,16 +41,16 @@ void Mg996rSimDevice::tick(float dt_s) {
   }
 }
 
-float Mg996rSimDevice::angleDeg(uint8_t ch) const {
+float Mg92bSimDevice::angleDeg(uint8_t ch) const {
   if (ch >= kMaxChannels) {
     return 0.0f;
   }
   return angle_deg_[ch];
 }
 
-uint16_t Mg996rSimDevice::measuredPulseUs(uint8_t ch) const {
+uint16_t Mg92bSimDevice::measuredPulseUs(uint8_t ch) const {
   if (ch >= kMaxChannels) {
-    return Mg996rLimits::kNeutralUs;
+    return Mg92bLimits::kNeutralUs;
   }
   return core_.angleToPulseUs(angle_deg_[ch]);
 }
