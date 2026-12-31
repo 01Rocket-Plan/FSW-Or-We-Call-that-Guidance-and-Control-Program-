@@ -1,15 +1,15 @@
 // =============================================================================
 // ModelCoresTest.cpp
 //
-// Host unit tests for Sg90Core, Mg996rCore, Sg90SimDevice, Mg996rSimDevice.
+// Host unit tests for Sg90Core, Mg92bCore, Sg90SimDevice, Mg92bSimDevice.
 // No F' dependency. Plain asserts; builds with -std=c++14 -Wall -Wextra -Werror.
 // =============================================================================
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
-#include "Components/Servo/ModelCores/Mg996rCore.hpp"
-#include "Components/Servo/ModelCores/Mg996rSimDevice.hpp"
+#include "Components/Servo/ModelCores/Mg92bCore.hpp"
+#include "Components/Servo/ModelCores/Mg92bSimDevice.hpp"
 #include "Components/Servo/ModelCores/Sg90Core.hpp"
 #include "Components/Servo/ModelCores/Sg90SimDevice.hpp"
 
@@ -59,8 +59,8 @@ void testClampSg90() {
   EXPECT_TRUE(clamped == false);
 }
 
-void testClampMg996r() {
-  Mg996rCore core;
+void testClampMg92b() {
+  Mg92bCore core;
   bool clamped = false;
 
   EXPECT_TRUE(core.clampPulseUs(900, clamped) == 1000);
@@ -95,12 +95,12 @@ void testMapRoundTripSg90() {
   EXPECT_TRUE(core.angleToPulseUs(+200.0f) == 2000);
 }
 
-void testMapRoundTripMg996r() {
-  Mg996rCore core;
+void testMapRoundTripMg92b() {
+  Mg92bCore core;
   EXPECT_NEAR(core.pulseToAngleDeg(1500), 0.0f, 1e-3f);
   EXPECT_NEAR(core.angleToPulseUs(0.0f), 1500.0f, 0.5f);
 
-  // MG996R travel 180 -> +/-90
+  // MG92B travel 180 -> +/-90
   EXPECT_NEAR(core.pulseToAngleDeg(1000), -90.0f, 1.0f);
   EXPECT_NEAR(core.pulseToAngleDeg(2000), +90.0f, 1.0f);
   EXPECT_TRUE(core.angleToPulseUs(-90.0f) == 1000);
@@ -132,18 +132,18 @@ void testSg90Slew() {
   EXPECT_NEAR(dev.angleDeg(0), 90.0f, 1e-2f);
 }
 
-void testMg996rSlew() {
-  Mg996rSimDevice dev;
+void testMg92bSlew() {
+  Mg92bSimDevice dev;
   EXPECT_NEAR(dev.angleDeg(0), 0.0f, 1e-3f);
 
-  // Step neutral -> max end-stop; end-stop for MG996R = +90 deg (180 travel).
+  // Step neutral -> max end-stop; end-stop for MG92B = +90 deg (180 travel).
   dev.setCommandPulseUs(0, 2000);
-  // 0.05 s: 353 deg/s * 0.05 = 17.65 deg expected.
+  // 0.05 s: 461.5 deg/s * 0.05 = 23.08 deg expected (TowerPro MG92B 0.13 s/60 at 5.0 V).
   dev.tick(0.05f);
-  EXPECT_NEAR(dev.angleDeg(0), 17.65f, 2.0f);
+  EXPECT_NEAR(dev.angleDeg(0), 23.08f, 2.0f);
 
   // Enough time to reach end-stop.
-  for (int i = 0; i < 50; ++i) {  // 90 deg @ 353 deg/s = 0.26 s
+  for (int i = 0; i < 50; ++i) {  // 90 deg @ 461.5 deg/s = 0.20 s
     dev.tick(0.01f);
   }
   EXPECT_NEAR(dev.angleDeg(0), 90.0f, 1e-2f);
@@ -161,7 +161,7 @@ void testDtZeroNoOp() {
   sg.tick(0.0f);
   EXPECT_NEAR(sg.angleDeg(1), before, 1e-6f);
 
-  Mg996rSimDevice mg;
+  Mg92bSimDevice mg;
   mg.setCommandPulseUs(2, 2000);
   mg.tick(0.02f);
   const float before_mg = mg.angleDeg(2);
@@ -181,7 +181,7 @@ void testMultiChannelIsolation() {
   EXPECT_TRUE(sg.angleDeg(0) > 1.0f);
   EXPECT_NEAR(sg.angleDeg(1), 0.0f, 1e-6f);
 
-  Mg996rSimDevice mg;
+  Mg92bSimDevice mg;
   mg.setCommandPulseUs(0, 2000);
   mg.setCommandPulseUs(1, 1000);
   mg.tick(0.1f);
@@ -199,10 +199,10 @@ void testOutOfRangeChannelIgnored() {
     EXPECT_NEAR(sg.angleDeg(ch), 0.0f, 1e-6f);
   }
 
-  Mg996rSimDevice mg;
+  Mg92bSimDevice mg;
   mg.setCommandPulseUs(99, 2000);
   mg.tick(0.1f);
-  for (uint8_t ch = 0; ch < Mg996rSimDevice::kMaxChannels; ++ch) {
+  for (uint8_t ch = 0; ch < Mg92bSimDevice::kMaxChannels; ++ch) {
     EXPECT_NEAR(mg.angleDeg(ch), 0.0f, 1e-6f);
   }
 }
@@ -219,13 +219,23 @@ void testSimMeasuredPulseTracksCommand() {
 
 }  // namespace
 
+void testMg92bSepDefaults() {
+  Mg92bCore core;
+  EXPECT_TRUE(core.lockPulseUs() == 1500);   // lock = neutral (PINMAP §8.5 TBD)
+  EXPECT_TRUE(core.firePulseUs() == 1542);   // 1500 + 7.5 deg * 1000/180 us
+  const float d = core.pulseToAngleDeg(core.firePulseUs()) - core.pulseToAngleDeg(core.lockPulseUs());
+  EXPECT_NEAR(d, 7.5f, 0.2f);                // within PINMAP 5..10 deg
+  EXPECT_TRUE(Mg92bLimits::kReleaseDeltaUs == 42);
+}
+
 int main() {
   testClampSg90();
-  testClampMg996r();
+  testClampMg92b();
   testMapRoundTripSg90();
-  testMapRoundTripMg996r();
+  testMapRoundTripMg92b();
   testSg90Slew();
-  testMg996rSlew();
+  testMg92bSlew();
+  testMg92bSepDefaults();
   testDtZeroNoOp();
   testMultiChannelIsolation();
   testOutOfRangeChannelIgnored();

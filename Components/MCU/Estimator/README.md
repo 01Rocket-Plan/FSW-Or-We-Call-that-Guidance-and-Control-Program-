@@ -97,6 +97,7 @@ rg1kHz ─────Sched────────────┘
 $ ./run_host_tests.sh
 ST-EST-PAD-ALIGN / TILT-ALIGN / PAD-LEVEL / GYRO / VERT-KF / IMU-STALE / BARO-GATE
 ST-EST-FM20-KEEP-HORIZONTAL / ST-EST-FM20-CLEAR-DT
+ST-EST-BIAS-AVERAGE-FILTERED / ST-EST-BIAS-TRACKING-FILTERED
 EstimatorCore: PASS
 $ ./run_fpp_check.sh
 fpp-check OK

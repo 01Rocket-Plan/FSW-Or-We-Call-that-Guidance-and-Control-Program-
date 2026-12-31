@@ -10,11 +10,24 @@
 把 Controller 的「尾翼角（rad）」變成舵機看得懂的「脈寬（µs）」，順便擋掉危險的東西；FlightMode 的分離指令也從這裡轉給分離舵機。
 
 ```
-controller ──FinCmd──►┐                 ┌──ServoCmd──► servoDriver（4×SG90 尾翼）
+controller ──FinCmd──►┐                 ┌──ServoCmd──► servoDriver（4×SG90 尾翼，DsMcu GPIO4～7）
 flightMode ──SepCmd──►│  ActuatorMgr    │
-powerMon ───UvState──►│                 └──SepCmd────► sepServoDriver（MG996R 分離）
+powerMon ───UvState──►│                 └──SepCmd────► sepServoDriver（2×MG92B 分離，左右各一）
 rg1kHz ─────Sched────►┘
 ```
+
+## 定案硬體
+以 [docs/hardware/PINMAP.md](../../../docs/hardware/PINMAP.md) 為準。本節只更正硬體說明，ActuatorMgr 的程式與參數沒有改。
+
+- DsMcu（下級）與 UsMcu（上級）都用 ESP32-S3-WROOM-1-N8R8。ActuatorMgr 只部署在 DsMcu。
+- 下級尾翼：4×SG90，GPIO4～7。
+- 級間分離：2×MG92B，左右各一顆（0°／180°），GPIO15（左）／GPIO16（右）；分離時長臂往外轉 5～10° 釋放上級。舊的 3×MG996R 已過時。
+  - FlightMode 仍送出 `sepMask=0x07`（三個軟體通道）。FlightMode 是否改成送出 0x03，**待 Edward 決定**。
+  - 2×MG92B 伺服變更（S1，#95）已合併。目前 `ActuatorMgr` 與 `SepServoDriver` 都會遮掉 bit2，只保留 0x03（左 bit0 = GPIO15、右 bit1 = GPIO16），左右兩顆同時動作。錯開邏輯與參數 `sepStagger_s` 已移除。
+- **下級降落傘（DsMcu）沒有作動器**：傘塞在傘艙，由一條可斷的脆弱繩連接上級；級間分離時，脆弱繩把下級傘扯出，同時斷開。ActuatorMgr 不控制下級開傘。FlightMode 仍會發出下級開傘指令（`chuteCmdOut`／`ChuteDsCommanded`）。**Edward 2027-01-01 定案保留這個指令**。此指令不驅動任何硬體，下級傘是在級間分離時由脆弱繩扯出。此指令用作紀錄中的預測時間戳；回收資料後，用來比對事件發生時間與實際開傘時間大約相差多少。
+- 上級降落傘用 1×SG90，由 UsMcu 依計時器驅動（GPIO4），不經過 ActuatorMgr；目前的上級開傘驅動為 `ChuteServoDriver`（#99）；UsMcu SIL 拓樸已接到 `chuteServoDriverSim`。
+- 上級雲台已取消。上下級相機都用 XIAO ESP32S3，透過 I2C 與各自的飛控連線；舊的 OV7670 已過時。
+- 分離偵測不新增開關，沿用現有分離偵測邏輯與先前算好的參數。
 
 ## 尾翼路（每 1 ms）
 
@@ -51,8 +64,9 @@ fin_rad[i] ─► 速率限制（10.47 rad/s）─► 限幅 ±30° ─► 舵�
 ## 分離路
 
 - 收 FlightMode 的 `SepCmd`：`valid=false` 或 `seq` 不是新的 → 丟棄（`SepDropped`）。
-- `sepStagger_s = 0`（預設）：整個 mask 同一拍轉出。
-- `sepStagger_s > 0`：照位元順序一顆一顆放，間隔 `sepStagger_s`（SSS §10「三顆 MG996R 錯開 Δ ms」；**Δ 還沒定**）。
+- 分離硬體是 **2×MG92B**，左右各一（PINMAP §1）。只看 bit0 = SEP_L（GPIO15）、bit1 = SEP_R（GPIO16）（遮罩 0x03），收到後**下一拍左右兩顆同一拍一起轉出**。
+- 錯開邏輯與參數 `sepStagger_s` 已拿掉。
+- FlightMode 仍送遮罩 0x07（FlightMode 不改）；這裡把 bit2 遮掉，轉發出去的是 0x03。只含 bit2 的指令不會轉發。
 - **欠壓不擋分離**（gates：欠壓 → 舵中立、分離不鎖）。
 - fire-once、NV 閂鎖由 `SepServoDriver`＋`NvFlags` 負責，這裡不重做。
 
@@ -75,14 +89,13 @@ ST-ACT-MAP-RATE   第一拍不動、第二拍被速率限制、穩態 0.1 rad �
 ST-ACT-LIMIT      限幅 30° → 1667 µs；連桿比放大撞 1000／2000 硬限
 ST-ACT-DIR-TRIM   dir=−1 反向；trim 疊加
 ST-ACT-LOCK       四種鎖中位原因；UV_WARN 不鎖、UV_SHED 鎖；解鎖平滑起步
-ST-ACT-SEP        valid=false 丟、UV_CRITICAL 仍分離、只送一次、錯開 10 ms 三顆依序
+ST-ACT-SEP        valid=false 丟、UV_CRITICAL 仍分離、0x07 → 轉發 0x03 一次、只有 bit2 不轉發、0x05 → 只剩 0x01
 ActuatorMgrCore: PASS
 ```
 
 ## 待決（請 Edward 定）
 1. `uvLockLevel` 預設 `UV_SHED`（WARN 不鎖）——對嗎？
-2. `sepStagger_s` 的 Δ 要多少？目前 0（同時）。
-3. `usPerRad` 用的是 180° 行程假設，冷測量完要改。
+2. `usPerRad` 用的是 180° 行程假設，冷測量完要改。
 
 ## FM-20 重啟恢復（Issue #81）
-`flushServoStale()`：丟掉過期 FinCmd 與速率限制狀態 → 下一拍鎖中位（`NO_CMD`）、四路回中。**分離路不動**（待送遮罩、SepCmd 序號、錯開計時；測試 `ST-ACT-FM20-FLUSH`）。
+`flushServoStale()`：丟掉過期 FinCmd 與速率限制狀態 → 下一拍鎖中位（`NO_CMD`）、四路回中。**分離路不動**（待送遮罩、SepCmd 序號；測試 `ST-ACT-FM20-FLUSH`）。

@@ -9,7 +9,7 @@ module Mcu {
     UNDERVOLT = 4
   }
 
-  @ DS 作動管理 W4：FinCmd(rad) → ServoCmd(µs)；SepCmd 轉發（可錯開）
+  @ DS 作動管理 W4：FinCmd(rad) → ServoCmd(µs)；SepCmd 轉發（左右兩顆 MG92B 同時）
   @ Base ID 0x1300（docs/conventions.md §5）。接 rg1kHz，排在 controller 之後、servoDriver 之前。
   @ µs 只從這裡開始出現（conventions §3）。欠壓鎖中位由這裡經 lockNeutral 下令（E6）；
   @ 欠壓不擋分離（gates：分離不鎖）。邏輯全在 ActuatorMgrCore（純 C++）。
@@ -88,8 +88,6 @@ module Mcu {
     param finStale_s: F32 default 0.020
     @ ≥ 此等級鎖中位
     param uvLockLevel: RocketTypes.UvState default RocketTypes.UvState.UV_SHED
-    @ 分離通道錯開；0 = 同時（SSS「錯開 Δ ms」Δ 未定）
-    param sepStagger_s: F32 default 0.0
   }
 
 }

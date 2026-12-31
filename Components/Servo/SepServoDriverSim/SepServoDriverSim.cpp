@@ -12,10 +12,10 @@ constexpr U32 kPeriodTicks = 20;  // rg1kHz → 50 Hz 推進核心
 SepServoDriverSim::SepServoDriverSim(const char* compName)
     : SepServoDriverSimComponentBase(compName),
       m_core(ServoSim::SepParams(), *this, *this, *this),
-      m_out_us{1000, 1000, 1000, 1000},
+      m_out_us{1500, 1500, 1500, 1500},
       m_tick(0),
       m_started(false),
-      m_model(Components::ServoModel::MG996R),
+      m_model(Components::ServoModel::MG92B),
       m_role(Components::ServoRole::SEP) {}
 
 void SepServoDriverSim::parametersLoaded() {
@@ -45,9 +45,9 @@ void SepServoDriverSim::schedIn_handler(FwIndexType, U32) {
   if (++m_tick < kPeriodTicks) return;
   m_tick = 0;
   m_core.tick();
-  // Advance MG996R shaft-angle sim by one PWM period (50 Hz → 0.02 s).
+  // Advance MG92B shaft-angle sim by one PWM period (50 Hz → 0.02 s).
   // SEP fire-once / stay-at-fire / boot-lock policy remains in SepSimCore.
-  m_mg996rDev.tick(static_cast<F32>(kPeriodTicks) / 1000.0f);  // rg1kHz → PWM period
+  m_mg92bDev.tick(static_cast<F32>(kPeriodTicks) / 1000.0f);  // rg1kHz → PWM period
   // 與真驅動相同：pwmOut 的 channelMask = 已釋放（含保持中）通道
   if (this->isConnected_pwmOut_OutputPort(0)) {
     const U8 mask = static_cast<U8>(m_core.activeMask() | m_core.firedMask());
@@ -85,7 +85,7 @@ bool SepServoDriverSim::sepReleasedSet(uint8_t mask) {
 void SepServoDriverSim::pwmOut(uint8_t ch, uint16_t used_us) {
   if (ch < 4) {
     m_out_us[ch] = used_us;
-    m_mg996rDev.setCommandPulseUs(ch, used_us);  // µs → slew sim
+    m_mg92bDev.setCommandPulseUs(ch, used_us);  // µs → slew sim
   }
 }
 
