@@ -10,7 +10,7 @@ module Components {
     output port busRead: EnvSensingBus.RegRead
     output port i2c: Drv.I2c
 
-    output port mpuOut: RocketTypes.Mpu6050Data
+    output port mpuOut: [2] RocketTypes.Mpu6050Data
 
     command recv port cmdIn
     command reg port cmdRegOut
@@ -61,7 +61,7 @@ module Components {
 
     sync input port schedIn: Svc.Sched
     time get port timeCaller
-    output port mpuOut: RocketTypes.Mpu6050Data
+    output port mpuOut: [2] RocketTypes.Mpu6050Data
     sync input port injectFault: EnvSensingBus.FaultInject
 
     command recv port cmdIn

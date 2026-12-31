@@ -7,7 +7,7 @@ US 飛控 MCU（獨立板）。**不含控制律**：不安裝 Controller、Actu
 ## 速率群組（基準時鐘 1 ms）
 | 群組 | 成員 |
 |---|---|
-| rg1kHz | `flightMode`（role US）→ `platform`（最後，踢狗） |
+| rg1kHz | `usBreakwire`（GPIO21 斷線讀取）→ `flightMode`（role US）→ `platform`（最後，踢狗） |
 | rg100Hz | `usMpu6050` → `sdLogger`（flush；寫入在 schedIn，輸入埠只進佇列、不擋 100 Hz） |
 | rg1Hz | tlmSend、fileDownlink、systemResources、comQueue、aggregator、cmdDisp、health、commsBufferManager、`usDht22`（元件規範：偶數 tick 觸發、下一 tick 解碼，每 2 s 一筆；不可接 rg100Hz） |
 
@@ -18,12 +18,16 @@ US 飛控 MCU（獨立板）。**不含控制律**：不安裝 Controller、Actu
 | rateGroupDriver、chronoTime、timer、systemResources、comDriver | Svc／Drv | 0x0400–0x0800 |
 | platform | Mcu.Platform | 0x1000 |
 | flightMode | Mcu.FlightMode（`setDeploymentRole(US)`） | 0x1400 |
+| usBreakwire | Mcu.BreakwireDriver（讀 `flightMode.usBreakwireGpio()`，預設 GPIO21；SIL 用 `SimBreakwireHal`） | 0x1480 |
 | nvFlags | Components.NvFlags（RamNvStore） | 0x6100 |
 | usMpu6050 | Components.UsMpu6050Sim（真機換 UsMpu6050 0x4200） | 0x4280 |
 | usDht22 | Components.UsDht22Sim（真機換 UsDht22 0x4300） | 0x4380 |
 | sdLogger | Components.SdLoggerSim（真機換 SdLogger 0x2000；CARD_ROLE=US_LOG） | 0x2080 |
 
-連線：`usMpu6050.mpuOut` → `sdLogger.mpu6050In`；`usDht22.humTempOut` → `sdLogger.humTempIn`。
+連線：`usBreakwire.discreteOut` → `flightMode.discreteIn`（上級分離斷線偵測 GPIO21，外部 10 kΩ 上拉到 3.3 V、環路接 GND，連著 LOW／斷開 HIGH；由 `flightMode` FPP 參數 `usBreakwireGpio=21` 設定，ESP32 讀硬體、SIL 用預設連著的 `SimBreakwireHal`）；`usMpu6050.mpuOut[0]` → `sdLogger.mpu6050In`；`usMpu6050.mpuOut[1]` → `flightMode.mpuIn`（上級分離加速度尖峰確認與離台偵測）；`usDht22.humTempOut` → `sdLogger.humTempIn`。
+
+## 發射台上自檢（FM-18c）
+上級在尚未離台時自檢 MPU6050 與斷線：MPU 缺資料／過期／非有限／靜置不合理連續滿 `t_us_mpu_pad_fault_s`（1.00 s）→ 事件 `UsMpuNoGo`「上級 MPU 異常，禁止發射」；斷線去彈跳後為斷開連續滿 `t_us_bw_pad_fault_s`（1.00 s）→ 事件 `UsBreakwireNoGo`「上級斷線未接好，禁止發射」。恢復持續滿 1.00 s 分別發 `UsMpuGo`／`UsBreakwireGo`。沒有新增遙測頻道。UsMcu 沒有臍帶，不能自己擋發射；發射互鎖在發射架（PadMcu），需地面站或發射架看到這些事件後不發射。詳見 `Components/MCU/FlightMode/README.md`。
 SIL 開機在 `loadParameters()` 之後自動 `sdLogger.startLogging(US_LOG)`（飛行紀錄器，不靠 GDS 下 START）。
 
 ## SIL 實跑結果（3 s）

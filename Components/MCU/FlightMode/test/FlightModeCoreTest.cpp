@@ -2,10 +2,12 @@
 // 加上 repo 差異（發射架安檢 FM-03、架點火證據 FM-08、臍帶拔脫）的案例。
 // 分離開關、著地接觸用模擬值餵（SIL 不需要硬體）。
 #include "Components/MCU/FlightMode/FlightModeCore.hpp"
+#include "Components/MCU/FlightMode/BreakwireDriver/BreakwireHal.hpp"
 
 #include <cmath>
 #include <cstdio>
 #include <initializer_list>
+#include <limits>
 
 using namespace Mcu;
 
@@ -27,7 +29,7 @@ struct Sim {
   FmOutputs o;
   double t = 0.0;
   int nSep = 0, nChuteDs = 0, nChuteUs = 0, nSide = 0;
-  int ev[16] = {};
+  int ev[32] = {};
   uint8_t lastMask = 0;
   double tSep = -1, tChuteDs = -1, tChuteUs = -1;
 
@@ -203,6 +205,14 @@ static void cpParamDefaults() {
   CHECK(std::fabs(p.t_sep_backup_s - 3.0f) < 1e-6f, "t_sep_backup_s 預設 3.0");
   CHECK(std::fabs(p.t_chute_ds_s - 1.1f) < 1e-6f, "t_chute_ds_s 預設 1.1");
   CHECK(std::fabs(p.t_chute_us_s - 1.5f) < 1e-6f, "t_chute_us_s 預設 1.5");
+  CHECK(std::fabs(p.t_us_sep_lock_s - 1.20f) < 1e-6f, "t_us_sep_lock_s 預設 1.20");
+  CHECK(std::fabs(p.t_us_sep_lock1_s - 3.40f) < 1e-6f, "t_us_sep_lock1_s 預設 3.40");
+  CHECK(std::fabs(p.t_us_backup_s - 12.5f) < 1e-6f, "t_us_backup_s 預設 12.5");
+  CHECK(std::fabs(p.a_us_sep_spike_mps2 - 15.0f) < 1e-6f, "a_us_sep_spike_mps2 預設 15.0");
+  CHECK(std::fabs(p.t_us_sep_window_s - 0.150f) < 1e-6f, "t_us_sep_window_s 預設 0.150");
+  CHECK(std::fabs(p.t_us_bw_debounce_s - 0.020f) < 1e-6f, "t_us_bw_debounce_s 預設 0.020");
+  CHECK(p.t_us_sep_lock_s < p.t_us_sep_lock1_s && p.t_us_sep_lock1_s < p.t_us_backup_s,
+        "T_lock < T_Lock1 < T_Lock2");
 }
 
 // ---------------------------------------------------------------- 標稱剖面 FM-07→12
@@ -530,26 +540,712 @@ static void cpLandMax() {
 }
 
 // ---------------------------------------------------------------- FM-18：上級
+namespace {
+// 上級標準離台 helper：在 t=0 附近以 MPU6050 推力段（|a|=35 m/s²）持續 20 ms 閂鎖 t_liftoff_s，之後回到滑行阻力 2 m/s²
+double usLiftoff(Sim& s) {
+  s.in.mpu_valid = true;
+  s.in.mpu_accel_mag_mps2 = 35.0f;
+  s.step(20);  // 第 20 拍（t=0.019 s）滿 20 ms 閂鎖離台
+  const double tLo = s.c.state().t_liftoff_s;
+  s.in.mpu_accel_mag_mps2 = 2.0f;  // 進入滑行（無推力）
+  return tLo;
+}
+
+// 推進到離台後第 dtMs 毫秒（結束後 s.t == tLo + dtMs * 1e-3，尚未執行該拍）
+void advanceToUsMs(Sim& s, double tLo, int dtMs) {
+  const int curMs = static_cast<int>(std::llround((s.t - tLo) * 1000.0));
+  if (dtMs > curMs) s.step(dtMs - curMs);
+}
+}  // namespace
+
 static void cpUs() {
-  std::printf("CP-US（上級：開關斷 → 1.5 s 開傘 → 著地）\n");
+  std::printf("CP-US（上級：離台 → 斷線＋MPU 雙重確認 → 1.5 s 逐拍開傘 → 著地）\n");
   Sim s(FmRole::US);
-  s.step(1000);
-  CHECK(s.o.mode == FmMode::US_WAIT, "開關沒斷 → US_WAIT");
+  const double tLo = usLiftoff(s);
+  CHECK(tLo >= 0.0, "上級離台應閂鎖 t_liftoff_s");
+  advanceToUsMs(s, tLo, 2000);
+  CHECK(s.o.mode == FmMode::US_WAIT, "斷線未斷 → US_WAIT");
+  // 2000 ms 開始斷線、2019 ms 滿 20 ms 去彈跳，同時給 MPU 分離尖峰
   s.in.sep_switch_open = true;
-  const double tOpen = s.t;
+  s.step(19);
+  CHECK(s.o.mode == FmMode::US_WAIT, "去彈跳第 19 拍尚未判定斷線");
+  s.in.mpu_accel_mag_mps2 = 20.0f;
+  const double tAccept = s.t;  // tLo + 2.019 s
   s.step();
-  CHECK(s.o.mode == FmMode::US_COAST, "開關斷 → US_COAST");
+  s.in.mpu_accel_mag_mps2 = 2.0f;
+  CHECK(s.o.mode == FmMode::US_COAST, "第 20 拍去彈跳完成＋MPU 尖峰 → US_COAST");
   s.step(1499);
-  CHECK(s.nChuteUs == 0, "1.5 s 前不開上級傘");
-  s.step(10);
-  CHECK(s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE, "1.5 s 開上級傘、只一次");
-  CHECK(std::fabs(s.tChuteUs - (tOpen + 1.5)) <= 2e-3, "開傘時刻＝開關斷 + 1.5 s");
+  CHECK(s.nChuteUs == 0 && s.o.mode == FmMode::US_COAST, "1499 ms 不開上級傘");
+  s.step();
+  CHECK(s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE, "滿 1500 ms 當拍開上級傘、只一次");
+  CHECK(std::fabs(s.tChuteUs - (tAccept + 1.5)) < 1e-6, "開傘時刻＝確認分離 + 1.500 s（逐拍精確）");
   CHECK(s.n(FmEvent::CMD_CHUTE_US) == 1, "記 CMD_CHUTE_US");
   s.in.contact_us = true;
   s.step();
   CHECK(s.o.mode == FmMode::US_LANDED, "著地 → US_LANDED");
 }
 
+static void cpUsPadPullFallbackChute() {
+  std::printf("CP-US-PAD-PULL-FALLBACK（未離台時斷線退回舊做法：去彈跳後 1.5 s 開傘；19 ms 抖動不觸發）\n");
+  // 1) 發射台未離台時誤扯斷線 → 退回舊做法（寧可早開、不能不開）：去彈跳 20 ms → US_COAST → 1.5 s 開傘
+  {
+    Sim s(FmRole::US);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 9.81f;  // 靜置 1 g
+    s.step(100);                      // 開機先連著 100 ms
+    s.in.sep_switch_open = true;      // 誤扯斷線
+    s.step(19);
+    CHECK(s.c.state().t_liftoff_s < 0.0, "未離台不應閂鎖 t_liftoff_s");
+    CHECK(s.o.mode == FmMode::US_WAIT, "去彈跳第 19 拍尚未判定斷線");
+    const double tAccept = s.t;
+    s.step();  // 第 20 拍去彈跳完成
+    CHECK(s.o.mode == FmMode::US_COAST, "未離台退回做法：去彈跳第 20 拍直接進 US_COAST");
+    CHECK(!s.o.usSepSuspect, "退回做法不標可疑");
+    s.step(1499);
+    CHECK(s.nChuteUs == 0 && s.o.mode == FmMode::US_COAST, "1499 ms 尚未開傘");
+    s.step();
+    CHECK(s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE, "滿 1500 ms 當拍開傘");
+    CHECK(std::fabs(s.tChuteUs - (tAccept + 1.5)) < 1e-6, "開傘時刻＝去彈跳完成 + 1.500 s");
+  }
+  // 2) 未離台時 19 ms 抖動不觸發退回開傘
+  {
+    Sim s(FmRole::US);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 9.81f;
+    for (int r = 0; r < 100; ++r) {
+      s.in.sep_switch_open = true;
+      s.step(19);
+      s.in.sep_switch_open = false;
+      s.step(1);
+    }
+    CHECK(s.o.mode == FmMode::US_WAIT && s.nChuteUs == 0, "未離台 19 ms 抖動不進 US_COAST、不開傘");
+  }
+}
+
+static void cpUsBreakBeforeLock() {
+  std::printf("CP-US-BEFORE-LOCK（T_lock 前斷線不採信；一路斷著在 T_Lock1 準時讀秒；接回則待 T_Lock2）\n");
+  // 1) T_lock 前就斷且一路斷著 → T_lock～T_Lock1-1 維持忽略，達 T_Lock1 當拍進 US_COAST 讀秒 1.5 s
+  {
+    Sim s(FmRole::US);
+    const double tLo = usLiftoff(s);
+    advanceToUsMs(s, tLo, 1180);
+    s.in.sep_switch_open = true;
+    s.step(19);  // 1198 ms（第 19 拍）
+    s.in.mpu_accel_mag_mps2 = 25.0f;
+    s.step();    // 1199 ms（T_lock - 1 ms，第 20 拍去彈跳完成）
+    s.in.mpu_accel_mag_mps2 = 2.0f;
+    CHECK(s.o.mode == FmMode::US_WAIT, "T_lock - 1 ms 斷線必須忽略");
+    CHECK(!s.o.usSepSuspect, "T_lock 前斷線不標可疑");
+    advanceToUsMs(s, tLo, 3399);
+    s.step();  // 3399 ms = T_Lock1 - 1 ms
+    CHECK(s.o.mode == FmMode::US_WAIT && s.nChuteUs == 0, "T_Lock1 - 1 ms 仍維持 US_WAIT");
+    s.step();  // 3400 ms = T_Lock1
+    CHECK(s.o.mode == FmMode::US_COAST, "一路斷著的線在 T_Lock1 當拍進 US_COAST（電位判斷）");
+    s.step(1499);
+    CHECK(s.nChuteUs == 0 && s.o.mode == FmMode::US_COAST, "T_Lock1 + 1499 ms 尚未開傘");
+    s.step();  // 4900 ms = T_Lock1 + 1500 ms
+    CHECK(s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE, "T_Lock1 + 1500 ms 當拍開傘");
+    CHECK(std::fabs(s.tChuteUs - (tLo + 4.9)) < 1e-6, "開傘時刻＝t_liftoff + 4.900 s");
+  }
+  // 2) T_lock 前斷開但 T_Lock1 前接回 → T_Lock1 不進讀秒，待 T_Lock2 備援開傘
+  {
+    Sim s(FmRole::US);
+    const double tLo = usLiftoff(s);
+    advanceToUsMs(s, tLo, 1180);
+    s.in.sep_switch_open = true;
+    s.step(20);  // 1199 ms 完成去彈跳
+    advanceToUsMs(s, tLo, 2000);
+    s.in.sep_switch_open = false;  // T_Lock1 前接回
+    advanceToUsMs(s, tLo, 3400);
+    s.step();  // 3400 ms = T_Lock1
+    CHECK(s.o.mode == FmMode::US_WAIT && s.nChuteUs == 0, "T_Lock1 時已接回 → 不進讀秒");
+    advanceToUsMs(s, tLo, 12499);
+    s.step();
+    CHECK(s.o.mode == FmMode::US_WAIT && s.nChuteUs == 0, "T_Lock2 - 1 ms 尚未開傘");
+    s.step();  // 12500 ms = T_Lock2
+    CHECK(s.o.mode == FmMode::US_CHUTE && s.nChuteUs == 1, "T_Lock2 準時備援開傘");
+    CHECK(s.n(FmEvent::US_BACKUP_CHUTE) == 1, "記 US_BACKUP_CHUTE");
+  }
+}
+
+static void cpUsAbortBeforeLock() {
+  std::printf("CP-US-ABORT-LOCK（T_lock 之前 Abort 例外照常中止；發射台 Abort 忽略）\n");
+  {
+    Sim s(FmRole::US);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 9.81f;
+    s.cmd.abortValid = true;
+    s.step();
+    CHECK(s.o.mode == FmMode::US_WAIT && !s.c.state().abort_done, "發射台上未離台 Abort 忽略");
+  }
+  {
+    Sim s(FmRole::US);
+    const double tLo = usLiftoff(s);
+    advanceToUsMs(s, tLo, 500);  // 遠早於 T_lock（1200 ms）
+    s.cmd.abortValid = true;
+    s.step();
+    CHECK(s.o.mode == FmMode::US_CHUTE_INHIBIT, "T_lock 前 Abort 立即進 US_CHUTE_INHIBIT");
+    CHECK(s.c.state().abort_done && s.c.state().us_chute_inhibit, "記 abort_done 與 us_chute_inhibit");
+    // 重複 Abort 記 REJECT_ABORT
+    s.cmd.abortValid = true;
+    s.step();
+    CHECK(s.n(FmEvent::REJECT_ABORT) == 1, "重複 Abort 記 REJECT_ABORT");
+    // 撐過 T_Lock2 仍不開傘（已禁傘）
+    advanceToUsMs(s, tLo, 13000);
+    s.step();
+    CHECK(s.nChuteUs == 0 && s.o.mode == FmMode::US_CHUTE_INHIBIT, "Abort 禁傘後到 T_Lock2 也不開傘");
+  }
+}
+
+static void cpUsDualConfirmExact() {
+  std::printf("CP-US-DUAL-CONFIRM（T_lock 邊界、±Δt 雙向邊界、尖峰門檻邊界）\n");
+  // 1) 剛好在 T_lock（1200 ms）完成去彈跳＋MPU 剛好等於門檻 15.0 m/s²
+  {
+    Sim s(FmRole::US);
+    const double tLo = usLiftoff(s);
+    advanceToUsMs(s, tLo, 1181);
+    s.in.sep_switch_open = true;
+    s.step(19);  // 到 1199 ms（第 19 拍）
+    s.in.mpu_accel_mag_mps2 = 15.0f;  // 剛好等於門檻
+    const double tAccept = s.t;       // 1200 ms = T_lock
+    s.step();
+    s.in.mpu_accel_mag_mps2 = 2.0f;
+    CHECK(s.o.mode == FmMode::US_COAST, "剛好 T_lock（1200 ms）＋剛好 15.0 m/s² → 接受");
+    s.step(1499);
+    CHECK(s.nChuteUs == 0, "1499 ms 不開傘");
+    s.step();
+    CHECK(s.nChuteUs == 1 && std::fabs(s.tChuteUs - (tAccept + 1.5)) < 1e-6, "剛好 +1500 ms 開傘");
+  }
+  // 2) 低於門檻 14.99 m/s² 不確認（標可疑）
+  {
+    Sim s(FmRole::US);
+    const double tLo = usLiftoff(s);
+    advanceToUsMs(s, tLo, 2000);
+    s.in.sep_switch_open = true;
+    s.step(19);
+    s.in.mpu_accel_mag_mps2 = 14.99f;
+    s.step();
+    CHECK(s.o.mode == FmMode::US_WAIT && s.o.usSepSuspect, "14.99 m/s² < 15.0 門檻 → 不確認、標可疑");
+  }
+  // 3) MPU 尖峰在前、斷線在後：+150 ms 接受，+151 ms 不接受
+  {
+    Sim s(FmRole::US);
+    const double tLo = usLiftoff(s);
+    advanceToUsMs(s, tLo, 2000);
+    s.in.mpu_accel_mag_mps2 = 20.0f;
+    s.step();  // 尖峰在 2000 ms
+    s.in.mpu_accel_mag_mps2 = 2.0f;
+    advanceToUsMs(s, tLo, 2131);  // 2131..2150 = 20 拍，完成於 2150 ms（+150 ms）
+    s.in.sep_switch_open = true;
+    s.step(20);
+    CHECK(s.o.mode == FmMode::US_COAST, "MPU 在前、斷線 +150 ms（剛好 Δt）→ 確認");
+  }
+  {
+    Sim s(FmRole::US);
+    const double tLo = usLiftoff(s);
+    advanceToUsMs(s, tLo, 2000);
+    s.in.mpu_accel_mag_mps2 = 20.0f;
+    s.step();  // 尖峰在 2000 ms
+    s.in.mpu_accel_mag_mps2 = 2.0f;
+    advanceToUsMs(s, tLo, 2132);  // 完成於 2151 ms（+151 ms > Δt）
+    s.in.sep_switch_open = true;
+    s.step(20);
+    CHECK(s.o.mode == FmMode::US_WAIT && s.o.usSepSuspect, "MPU 在前、斷線 +151 ms（超 Δt）→ 標可疑不確認");
+  }
+  // 4) 斷線在前（先標可疑）、MPU 尖峰在後：+150 ms 接受，+151 ms 不接受
+  {
+    Sim s(FmRole::US);
+    const double tLo = usLiftoff(s);
+    advanceToUsMs(s, tLo, 2000);
+    s.in.sep_switch_open = true;
+    s.step(20);  // 完成於 2019 ms，無尖峰 → 標可疑
+    CHECK(s.o.mode == FmMode::US_WAIT && s.o.usSepSuspect, "斷線先到無 MPU → 先標可疑");
+    advanceToUsMs(s, tLo, 2169);  // 2169 - 2019 = 150 ms
+    s.in.mpu_accel_mag_mps2 = 20.0f;
+    s.step();
+    CHECK(s.o.mode == FmMode::US_COAST && !s.o.usSepSuspect, "MPU 晚 150 ms 到 → 確認並清可疑");
+  }
+  {
+    Sim s(FmRole::US);
+    const double tLo = usLiftoff(s);
+    advanceToUsMs(s, tLo, 2000);
+    s.in.sep_switch_open = true;
+    s.step(20);  // 完成於 2019 ms
+    advanceToUsMs(s, tLo, 2170);  // 2170 - 2019 = 151 ms > Δt
+    s.in.mpu_accel_mag_mps2 = 20.0f;
+    s.step();
+    CHECK(s.o.mode == FmMode::US_WAIT && s.o.usSepSuspect, "MPU 晚 151 ms 到（超 Δt）→ 仍維持可疑");
+  }
+}
+
+static void cpUsBreakOnlyThenLock1() {
+  std::printf("CP-US-SUSPECT-LOCK1（T_lock～T_Lock1 只有斷線標可疑，達 T_Lock1 仍斷開即進讀秒）\n");
+  Sim s(FmRole::US);
+  const double tLo = usLiftoff(s);
+  advanceToUsMs(s, tLo, 2000);
+  s.in.sep_switch_open = true;
+  s.step(20);  // 2019 ms 斷線、無 MPU 尖峰
+  CHECK(s.o.mode == FmMode::US_WAIT && s.o.usSepSuspect, "T_lock～T_Lock1 僅斷線 → 標可疑、不讀秒");
+  CHECK(s.n(FmEvent::US_SEP_SUSPECT) == 1, "記一次 US_SEP_SUSPECT");
+  // 推到 T_Lock1 - 1 ms（3399 ms）：仍維持可疑、不開傘
+  advanceToUsMs(s, tLo, 3399);
+  s.step();  // 執行 3399 ms
+  CHECK(s.o.mode == FmMode::US_WAIT && s.o.usSepSuspect && s.nChuteUs == 0, "T_Lock1 - 1 ms 仍維持可疑");
+  // 第 3400 ms（T_Lock1）：仍斷開 → 進 US_COAST 開始 1.5 s 讀秒
+  const double tLock1 = s.t;
+  s.step();
+  CHECK(s.o.mode == FmMode::US_COAST && !s.o.usSepSuspect, "T_Lock1（3400 ms）當拍接受可疑斷線 → US_COAST");
+  s.step(1499);
+  CHECK(s.nChuteUs == 0, "T_Lock1 + 1499 ms 不開傘");
+  s.step();
+  CHECK(s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE, "T_Lock1 + 1500 ms 當拍開傘");
+  CHECK(std::fabs(s.tChuteUs - (tLock1 + 1.5)) < 1e-6, "開傘時刻＝T_Lock1 + 1.500 s");
+}
+
+static void cpUsBreakOnlyAfterLock1() {
+  std::printf("CP-US-AFTER-LOCK1（達 T_Lock1 後 MPU 失效、單獨斷線即可開傘讀秒）\n");
+  Sim s(FmRole::US);
+  const double tLo = usLiftoff(s);
+  s.in.mpu_valid = false;  // 離台後 MPU 失效
+  s.in.mpu_accel_mag_mps2 = 0.0f;
+  advanceToUsMs(s, tLo, 4000);
+  s.in.sep_switch_open = true;
+  s.step(19);
+  CHECK(s.o.mode == FmMode::US_WAIT, "去彈跳第 19 拍尚未接受");
+  const double tAccept = s.t;  // 4019 ms
+  s.step();
+  CHECK(s.o.mode == FmMode::US_COAST && !s.o.usSepSuspect, "T_Lock1 後單獨斷線直接進 US_COAST");
+  s.step(1499);
+  CHECK(s.nChuteUs == 0, "1499 ms 不開傘");
+  s.step();
+  CHECK(s.nChuteUs == 1 && std::fabs(s.tChuteUs - (tAccept + 1.5)) < 1e-6, "+1500 ms 當拍開傘");
+}
+
+static void cpUsDebounceChatter() {
+  std::printf("CP-US-DEBOUNCE（斷線震動抖動 19 ms 不誤判，連續 20 ms 才接受）\n");
+  Sim s(FmRole::US);
+  const double tLo = usLiftoff(s);
+  advanceToUsMs(s, tLo, 4000);  // 已過 T_Lock1，排除 MPU 因素
+  // 連續 10 輪「開 19 ms、關 1 ms」，同時給 MPU 尖峰
+  for (int r = 0; r < 10; ++r) {
+    s.in.sep_switch_open = true;
+    s.in.mpu_accel_mag_mps2 = 25.0f;
+    s.step(19);
+    CHECK(s.o.mode == FmMode::US_WAIT, "19 ms 抖動不得接受");
+    s.in.sep_switch_open = false;
+    s.step(1);
+    CHECK(s.o.mode == FmMode::US_WAIT, "關 1 ms 歸零去彈跳計數");
+  }
+  // 改成連續 20 ms 開 → 第 20 拍接受
+  s.in.sep_switch_open = true;
+  s.step(19);
+  CHECK(s.o.mode == FmMode::US_WAIT, "第 19 拍仍未達 20 ms 去彈跳");
+  s.step();
+  CHECK(s.o.mode == FmMode::US_COAST, "第 20 拍滿 20 ms 去彈跳 → 接受");
+}
+
+static void cpUsFailsafeBackup() {
+  std::printf("CP-US-FAILSAFE（斷線壞／MPU 壞／雙壞 → T_Lock2 準時備援開傘；US_COAST 逾時亦同）\n");
+  // 1) 斷線壞（永遠不開）、MPU 正常且有尖峰 → T_Lock2 開傘
+  {
+    Sim s(FmRole::US);
+    const double tLo = usLiftoff(s);
+    advanceToUsMs(s, tLo, 4000);
+    s.in.mpu_accel_mag_mps2 = 30.0f;
+    s.step(50);
+    s.in.mpu_accel_mag_mps2 = 2.0f;
+    advanceToUsMs(s, tLo, 12499);
+    s.step();  // 12499 ms
+    CHECK(s.o.mode == FmMode::US_WAIT && s.nChuteUs == 0, "斷線壞：T_Lock2 - 1 ms 尚未開傘");
+    s.step();  // 12500 ms
+    CHECK(s.o.mode == FmMode::US_CHUTE && s.nChuteUs == 1, "斷線壞：T_Lock2 當拍立刻開傘");
+    CHECK(std::fabs(s.tChuteUs - (tLo + 12.5)) < 1e-6, "斷線壞：開傘時刻＝t_liftoff + 12.500 s");
+    CHECK(s.n(FmEvent::US_BACKUP_CHUTE) == 1 && s.n(FmEvent::CMD_CHUTE_US) == 1, "記備援與開傘事件");
+  }
+  // 2) MPU 壞（離台後無效）、斷線也壞（永遠不開）→ T_Lock2 開傘，且不受 accel_u_mps2 影響
+  {
+    Sim s(FmRole::US);
+    const double tLo = usLiftoff(s);
+    s.in.mpu_valid = false;
+    s.in.mpu_accel_mag_mps2 = 0.0f;
+    s.in.accel_u_mps2 = 20.0f;  // 就算 accel_u 高，T_Lock2 備援仍一律開傘
+    advanceToUsMs(s, tLo, 12499);
+    s.step();
+    CHECK(s.o.mode == FmMode::US_WAIT && s.nChuteUs == 0, "雙壞：T_Lock2 - 1 ms 尚未開傘");
+    s.step();
+    CHECK(s.o.mode == FmMode::US_CHUTE && s.nChuteUs == 1, "雙壞：T_Lock2 當拍立刻開傘");
+    CHECK(std::fabs(s.tChuteUs - (tLo + 12.5)) < 1e-6, "雙壞：開傘時刻＝t_liftoff + 12.500 s");
+  }
+  // 3) 讀秒期間遇到 T_Lock2（11.5 s 才斷線 → 1.5 s 讀秒會到 13.0 s，T_Lock2 在 12.5 s 提前強制開傘）
+  {
+    Sim s(FmRole::US);
+    const double tLo = usLiftoff(s);
+    advanceToUsMs(s, tLo, 11500);
+    s.in.sep_switch_open = true;
+    s.step(20);
+    CHECK(s.o.mode == FmMode::US_COAST, "11.5 s 後斷線進 US_COAST");
+    advanceToUsMs(s, tLo, 12499);
+    s.step();
+    CHECK(s.o.mode == FmMode::US_COAST && s.nChuteUs == 0, "US_COAST 於 T_Lock2 - 1 ms 尚未開傘");
+    s.step();
+    CHECK(s.o.mode == FmMode::US_CHUTE && s.nChuteUs == 1, "US_COAST 於 T_Lock2 當拍立刻開傘");
+    CHECK(std::fabs(s.tChuteUs - (tLo + 12.5)) < 1e-6, "US_COAST 備援時刻＝t_liftoff + 12.500 s");
+  }
+}
+
+
+
+// ---------------------------------------------------------------- FM-18c：發射台上自檢（MPU6050＋斷線）
+static void cpUsPadMpuCheck() {
+  std::printf("CP-US-PAD-MPU（發射台上 MPU 自檢：缺資料／非有限／不合理 → NO-GO；健康 → GO；恢復解除）\n");
+  // 1) 缺資料：從未收到 MPU
+  {
+    Sim s(FmRole::US);
+    s.step(999);
+    CHECK(!s.o.usMpuNoGo && s.n(FmEvent::US_MPU_NOGO) == 0, "缺資料 999 ms 尚未 NO-GO");
+    s.step();
+    CHECK(s.o.usMpuNoGo && s.o.usLaunchNoGo, "缺資料滿 1000 ms → NO-GO");
+    CHECK(s.n(FmEvent::US_MPU_NOGO) == 1, "NO-GO 事件恰一次");
+    s.step(500);
+    CHECK(s.n(FmEvent::US_MPU_NOGO) == 1, "持續缺資料不重複發事件");
+    CHECK(s.o.mode == FmMode::US_WAIT && s.nChuteUs == 0, "NO-GO 不改模式、不開傘");
+  }
+  // 2) 過期：曾有效，之後外殼標 mpu_valid=false
+  {
+    Sim s(FmRole::US);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 9.81f;
+    s.step(200);
+    s.in.mpu_valid = false;
+    s.step(999);
+    CHECK(!s.o.usMpuNoGo, "過期 999 ms 尚未 NO-GO");
+    s.step();
+    CHECK(s.o.usMpuNoGo && s.n(FmEvent::US_MPU_NOGO) == 1, "過期滿 1000 ms → NO-GO");
+  }
+  // 3) 非有限：NaN、Inf
+  for (float bad : {std::nanf(""), std::numeric_limits<float>::infinity()}) {
+    Sim s(FmRole::US);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = bad;
+    s.step(999);
+    CHECK(!s.o.usMpuNoGo, "非有限 999 ms 尚未 NO-GO");
+    s.step();
+    CHECK(s.o.usMpuNoGo && s.n(FmEvent::US_MPU_NOGO) == 1, "非有限滿 1000 ms → NO-GO");
+    CHECK(s.c.state().t_liftoff_s < 0.0, "非有限值不閂鎖離台");
+  }
+  // 4) 不合理：靜置讀到 0（遠離 1 g）；邊界 |a| = g ± 5.0 仍算合理
+  {
+    Sim s(FmRole::US);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 0.0f;
+    s.step(1000);
+    CHECK(s.o.usMpuNoGo, "靜置 |a|=0 → NO-GO");
+  }
+  {
+    Sim s(FmRole::US);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 9.80665f + 5.0f;
+    s.step(3000);
+    CHECK(!s.o.usMpuNoGo && !s.o.usLaunchNoGo, "|a| = g + 5.0（邊界）→ GO");
+    s.in.mpu_accel_mag_mps2 = 9.80665f - 5.0f;
+    s.step(3000);
+    CHECK(!s.o.usMpuNoGo, "|a| = g − 5.0（邊界）→ GO");
+  }
+  // 5) 健康 → GO，無事件
+  {
+    Sim s(FmRole::US);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 9.81f;
+    s.step(5000);
+    CHECK(!s.o.usMpuNoGo && !s.o.usLaunchNoGo, "健康靜置 → GO");
+    CHECK(s.n(FmEvent::US_MPU_NOGO) == 0 && s.n(FmEvent::US_MPU_GO) == 0, "健康不發 NO-GO／恢復事件");
+  }
+  // 6) 不健康中斷：999 ms 壞、1 ms 好 → 重新計數
+  {
+    Sim s(FmRole::US);
+    s.step(999);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 9.81f;
+    s.step();
+    s.in.mpu_valid = false;
+    s.step(999);
+    CHECK(!s.o.usMpuNoGo, "中斷後重新計數，999 ms 不 NO-GO");
+    s.step();
+    CHECK(s.o.usMpuNoGo, "中斷後再滿 1000 ms → NO-GO");
+  }
+  // 7) 恢復：NO-GO 後健康連續滿 1000 ms 解除；999 ms 不解除；中途壞一拍重新計
+  {
+    Sim s(FmRole::US);
+    s.step(1000);
+    CHECK(s.o.usMpuNoGo, "（前置）缺資料 → NO-GO");
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 9.81f;
+    s.step(999);
+    CHECK(s.o.usMpuNoGo && s.n(FmEvent::US_MPU_GO) == 0, "恢復 999 ms 仍 NO-GO");
+    s.in.mpu_valid = false;
+    s.step();  // 壞一拍
+    s.in.mpu_valid = true;
+    s.step(999);
+    CHECK(s.o.usMpuNoGo, "恢復中斷後 999 ms 仍 NO-GO");
+    s.step();
+    CHECK(!s.o.usMpuNoGo && !s.o.usLaunchNoGo, "健康連續滿 1000 ms → 解除 NO-GO");
+    CHECK(s.n(FmEvent::US_MPU_GO) == 1, "恢復事件恰一次");
+  }
+}
+
+static void cpUsPadBreakwireCheck() {
+  std::printf("CP-US-PAD-BW（發射台上斷線自檢：斷開 → NO-GO；連著 → GO；抖動由去彈跳處理；恢復解除）\n");
+  // 1) 發射台上斷開
+  {
+    Sim s(FmRole::US);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 9.81f;
+    s.in.sep_switch_open = true;
+    s.step(19 + 999);
+    CHECK(!s.o.usBreakwireNoGo && s.n(FmEvent::US_BW_NOGO) == 0, "去彈跳 20 ms＋999 ms 尚未 NO-GO");
+    s.step();
+    CHECK(s.o.usBreakwireNoGo && s.o.usLaunchNoGo, "斷開持續滿 → NO-GO");
+    CHECK(s.n(FmEvent::US_BW_NOGO) == 1, "斷線 NO-GO 事件恰一次");
+    CHECK(!s.o.usMpuNoGo, "MPU 健康不受斷線影響");
+    // 退回做法：去彈跳完成後（19 ms）已進 US_COAST，1019 ms 時尚未滿 1500 ms 讀秒
+    CHECK(s.o.mode == FmMode::US_COAST && s.nChuteUs == 0, "退回做法於去彈跳後進 US_COAST，滿 1000 ms NO-GO 時尚未開傘");
+    s.step(500);  // 距去彈跳完成滿 1499 ms
+    CHECK(s.o.mode == FmMode::US_COAST && s.nChuteUs == 0, "1499 ms 尚未開傘");
+    s.step();     // 距去彈跳完成滿 1500 ms
+    CHECK(s.n(FmEvent::US_BW_NOGO) == 1 && s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE,
+          "持續斷開不重複 NO-GO 事件，且滿 1500 ms 讀秒當拍開傘");
+  }
+  // 2) 連著 → GO
+  {
+    Sim s(FmRole::US);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 9.81f;
+    s.step(5000);
+    CHECK(!s.o.usBreakwireNoGo && !s.o.usLaunchNoGo, "斷線連著 → GO");
+    CHECK(s.n(FmEvent::US_BW_NOGO) == 0, "連著不發事件");
+  }
+  // 3) 抖動：19 ms 斷、1 ms 連，重複 → 去彈跳不成立，不 NO-GO
+  {
+    Sim s(FmRole::US);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 9.81f;
+    for (int r = 0; r < 300; ++r) {
+      s.in.sep_switch_open = true;
+      s.step(19);
+      s.in.sep_switch_open = false;
+      s.step(1);
+    }
+    CHECK(!s.o.usBreakwireNoGo && s.n(FmEvent::US_BW_NOGO) == 0, "19 ms 抖動不觸發斷線 NO-GO");
+  }
+  // 4) 恢復：接好後連續滿 1000 ms 解除；中途再斷重新計
+  {
+    Sim s(FmRole::US);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 9.81f;
+    s.in.sep_switch_open = true;
+    s.step(1019);
+    CHECK(s.o.usBreakwireNoGo, "（前置）斷線 NO-GO");
+    s.in.sep_switch_open = false;
+    s.step(500);
+    CHECK(s.o.usBreakwireNoGo && s.n(FmEvent::US_BW_GO) == 0, "接好 500 ms 仍 NO-GO");
+    s.in.sep_switch_open = true;
+    s.step(20);  // 再斷開（去彈跳後）
+    s.in.sep_switch_open = false;
+    s.step(999);
+    CHECK(s.o.usBreakwireNoGo, "恢復中斷後 999 ms 仍 NO-GO");
+    s.step();
+    CHECK(!s.o.usBreakwireNoGo && !s.o.usLaunchNoGo, "接好連續滿 1000 ms → 解除");
+    CHECK(s.n(FmEvent::US_BW_GO) == 1, "斷線恢復事件恰一次");
+  }
+  // 5) 兩個都壞 → 兩個事件，合併旗標
+  {
+    Sim s(FmRole::US);
+    s.in.sep_switch_open = true;
+    s.step(1100);
+    CHECK(s.o.usMpuNoGo && s.o.usBreakwireNoGo && s.o.usLaunchNoGo, "MPU 缺＋斷線斷 → 兩者 NO-GO");
+  }
+}
+
+static void cpUsPadNoGoAfterLiftoff() {
+  std::printf("CP-US-PAD-NOGO-FLIGHT（NO-GO 不改離台後飛行邏輯；離台後凍結）\n");
+  // a：發射台上先 MPU NO-GO（MPU 缺資料，斷線保持連著以免觸發未離台退回開傘）；b：發射台上一直健康
+  Sim a(FmRole::US), b(FmRole::US);
+  a.step(1100);
+  CHECK(a.o.usMpuNoGo && !a.o.usBreakwireNoGo && a.o.usLaunchNoGo, "（前置）a 在發射台上 MPU NO-GO");
+  b.in.mpu_valid = true;
+  b.in.mpu_accel_mag_mps2 = 9.81f;
+  b.step(1100);
+  CHECK(!b.o.usLaunchNoGo, "（前置）b 健康 → GO");
+
+  bool same = true;
+  double tLo = -1;
+  for (int k = 0; k < 16000; ++k) {
+    for (Sim* p : {&a, &b}) {
+      p->in.mpu_valid = true;
+      const bool boost = k < 20;
+      p->in.mpu_accel_mag_mps2 = boost ? 35.0f : 2.0f;
+      // 離台後約 2.0 s：斷線＋MPU 尖峰
+      if (k == 2020) p->in.sep_switch_open = true;
+      if (k == 2039) p->in.mpu_accel_mag_mps2 = 20.0f;
+      if (k == 15000) p->in.contact_us = true;
+    }
+    a.step();
+    b.step();
+    if (tLo < 0 && a.c.state().t_liftoff_s >= 0) tLo = a.c.state().t_liftoff_s;
+    same = same && a.o.mode == b.o.mode && a.o.chuteUs == b.o.chuteUs && a.nChuteUs == b.nChuteUs &&
+           a.tChuteUs == b.tChuteUs && a.c.state().t_liftoff_s == b.c.state().t_liftoff_s &&
+           a.c.state().t_sep_cmd_s == b.c.state().t_sep_cmd_s && a.o.usSepSuspect == b.o.usSepSuspect;
+  }
+  CHECK(tLo >= 0, "a 有離台");
+  CHECK(same, "NO-GO 的 a 與健康的 b 離台後逐拍一致（模式、開傘、計時）");
+  CHECK(a.nChuteUs == 1 && b.nChuteUs == 1, "兩者都開傘一次");
+  CHECK(a.o.usMpuNoGo && !a.o.usBreakwireNoGo && a.o.usLaunchNoGo, "離台後 NO-GO 旗標凍結（不再更新）");
+  CHECK(a.n(FmEvent::US_MPU_GO) == 0 && a.n(FmEvent::US_BW_GO) == 0, "離台後不發恢復事件");
+  CHECK(!b.o.usLaunchNoGo, "b 全程 GO");
+}
+
+
+// ---------------------------------------------------------------- FM-18b 首席複驗補測：退回做法＋非有限尖峰＋HAL
+static void cpUsFallbackMpuDeadOnPad() {
+  std::printf("CP-US-FALLBACK-MPU-DEAD（MPU 架上即壞、永遠未閂鎖離台 → 斷線後退回 1.5 s 開傘）\n");
+  Sim s(FmRole::US);
+  s.in.mpu_valid = false;
+  s.in.mpu_accel_mag_mps2 = 0.0f;
+  s.step(5000);  // 架上＋起飛＋滑行，MPU 始終無效
+  CHECK(s.c.state().t_liftoff_s < 0.0 && s.o.mode == FmMode::US_WAIT, "MPU 失效未閂鎖離台，斷線前維持 US_WAIT");
+  s.in.sep_switch_open = true;
+  s.step(19);
+  CHECK(s.o.mode == FmMode::US_WAIT, "去彈跳第 19 拍尚未進 US_COAST");
+  const double tAccept = s.t;
+  s.step();
+  CHECK(s.o.mode == FmMode::US_COAST, "MPU 失效退回做法：第 20 拍進 US_COAST");
+  s.step(1499);
+  CHECK(s.nChuteUs == 0 && s.o.mode == FmMode::US_COAST, "1499 ms 不開傘");
+  s.step();
+  CHECK(s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE, "1500 ms 當拍開傘");
+  CHECK(std::fabs(s.tChuteUs - (tAccept + 1.5)) < 1e-6, "開傘時刻＝去彈跳完成 + 1.500 s");
+}
+
+static void cpUsFallbackMpuStuck() {
+  std::printf("CP-US-FALLBACK-MPU-STUCK（UsMpu6050 架上 FAULT_STUCK 停送 → 斷線後退回 1.5 s 開傘）\n");
+  Sim s(FmRole::US);
+  // 模擬架上靜置 500 ms（50 筆 @100 Hz）後進 FAULT_STUCK，外殼 50 ms 後標 mpu_valid=false 且永不恢復
+  s.in.mpu_valid = true;
+  s.in.mpu_accel_mag_mps2 = 9.81f;
+  s.step(550);
+  s.in.mpu_valid = false;
+  s.in.mpu_accel_mag_mps2 = 0.0f;
+  s.step(4000);  // 起飛與滑行期間 MPU 維持 FAULT_STUCK
+  CHECK(s.c.state().t_liftoff_s < 0.0 && s.o.usMpuNoGo, "FAULT_STUCK 導致未閂鎖離台且舉 MPU NO-GO");
+  s.in.sep_switch_open = true;
+  s.step(19);
+  CHECK(s.o.mode == FmMode::US_WAIT, "去彈跳第 19 拍尚未進 US_COAST");
+  const double tAccept = s.t;
+  s.step();
+  CHECK(s.o.mode == FmMode::US_COAST, "FAULT_STUCK 退回做法：第 20 拍進 US_COAST");
+  s.step(1499);
+  CHECK(s.nChuteUs == 0 && s.o.mode == FmMode::US_COAST, "1499 ms 不開傘");
+  s.step();
+  CHECK(s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE, "1500 ms 當拍開傘");
+  CHECK(std::fabs(s.tChuteUs - (tAccept + 1.5)) < 1e-6, "開傘時刻＝去彈跳完成 + 1.500 s");
+}
+
+static void cpUsFallbackRebootBrokenAtBoot() {
+  std::printf("CP-US-FALLBACK-REBOOT-BROKEN（飛行中重開機、開機時斷線已斷 → 去彈跳後 1.5 s 開傘）\n");
+  // 1) 滑行段重開機（加速度近 0，未閂鎖離台），開機起斷線已斷
+  {
+    Sim s(FmRole::US);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 0.5f;  // 滑行段近 0 g
+    s.in.sep_switch_open = true;     // 開機時斷線已經是斷的
+    s.step(19);
+    CHECK(s.o.mode == FmMode::US_WAIT, "開機已斷：去彈跳第 19 拍尚未進 US_COAST");
+    const double tAccept = s.t;
+    s.step();
+    CHECK(s.c.state().us_bw_broken_at_boot, "應標記 us_bw_broken_at_boot");
+    CHECK(s.o.mode == FmMode::US_COAST, "第 20 拍進 US_COAST");
+    s.step(1499);
+    CHECK(s.nChuteUs == 0 && s.o.mode == FmMode::US_COAST, "1499 ms 不開傘");
+    s.step();
+    CHECK(s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE, "1500 ms 當拍開傘");
+    CHECK(std::fabs(s.tChuteUs - (tAccept + 1.5)) < 1e-6, "開傘時刻＝去彈跳完成 + 1.500 s");
+  }
+  // 2) 推進段重開機且開機時斷線已斷（第 20 拍同時閂鎖離台）：仍須走開機已斷退回做法，不被 T_lock 擋住
+  {
+    Sim s(FmRole::US);
+    s.in.mpu_valid = true;
+    s.in.mpu_accel_mag_mps2 = 35.0f;  // 高加速度，第 20 拍同時閂鎖離台
+    s.in.sep_switch_open = true;      // 開機時已斷
+    s.step(19);
+    CHECK(s.o.mode == FmMode::US_WAIT, "去彈跳第 19 拍尚未進 US_COAST");
+    const double tAccept = s.t;
+    s.step();
+    CHECK(s.c.state().t_liftoff_s >= 0.0 && s.c.state().us_bw_broken_at_boot, "同時閂鎖離台與開機已斷");
+    CHECK(s.o.mode == FmMode::US_COAST, "開機已斷不受 T_lock 限制，第 20 拍進 US_COAST");
+    s.step(1500);
+    CHECK(s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE, "1500 ms 準時開傘");
+    CHECK(std::fabs(s.tChuteUs - (tAccept + 1.5)) < 1e-6, "開傘時刻＝去彈跳完成 + 1.500 s");
+  }
+}
+
+static void cpUsFallbackRebootIntactThenBreak() {
+  std::printf("CP-US-FALLBACK-REBOOT-INTACT（飛行中重開機、斷線先連著後斷開 → 退回 1.5 s 開傘）\n");
+  Sim s(FmRole::US);
+  s.in.mpu_valid = true;
+  s.in.mpu_accel_mag_mps2 = 0.5f;  // 滑行段近 0 g，無法重新閂鎖離台
+  s.in.sep_switch_open = false;
+  s.step(2000);
+  CHECK(s.c.state().t_liftoff_s < 0.0 && !s.c.state().us_bw_broken_at_boot && s.o.mode == FmMode::US_WAIT,
+        "重開後斷線連著維持 US_WAIT");
+  s.in.sep_switch_open = true;
+  s.step(19);
+  CHECK(s.o.mode == FmMode::US_WAIT, "去彈跳第 19 拍尚未進 US_COAST");
+  const double tAccept = s.t;
+  s.step();
+  CHECK(s.o.mode == FmMode::US_COAST, "滑行段重開後斷線：第 20 拍退回進 US_COAST");
+  s.step(1499);
+  CHECK(s.nChuteUs == 0 && s.o.mode == FmMode::US_COAST, "1499 ms 不開傘");
+  s.step();
+  CHECK(s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE, "1500 ms 當拍開傘");
+  CHECK(std::fabs(s.tChuteUs - (tAccept + 1.5)) < 1e-6, "開傘時刻＝去彈跳完成 + 1.500 s");
+}
+
+static void cpUsSpikeIgnoreNonFinite() {
+  std::printf("CP-US-SPIKE-NONFINITE（MPU 尖峰紀錄排除 Inf／NaN，不得誤作雙重確認）\n");
+  const float badVals[2] = {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()};
+  for (float bad : badVals) {
+    Sim s(FmRole::US);
+    const double tLo = usLiftoff(s);
+    advanceToUsMs(s, tLo, 2000);
+    s.in.sep_switch_open = true;
+    s.step(19);
+    s.in.mpu_accel_mag_mps2 = bad;  // 第 20 拍給 Inf 或 NaN
+    s.step();
+    s.in.mpu_accel_mag_mps2 = 2.0f;
+    CHECK(s.o.mode == FmMode::US_WAIT, "Inf／NaN 不可確認分離，維持 US_WAIT");
+    CHECK(s.o.usSepSuspect && s.n(FmEvent::US_SEP_SUSPECT) == 1, "僅標為可疑，不進讀秒");
+    CHECK(s.c.state().t_us_mpu_spike_s < 0.0, "Inf／NaN 不應寫入 t_us_mpu_spike_s");
+    // 等到 T_Lock1 才由電位判斷進 US_COAST
+    advanceToUsMs(s, tLo, 3399);
+    s.step();
+    CHECK(s.o.mode == FmMode::US_WAIT, "T_Lock1 - 1 ms 仍維持 US_WAIT");
+    s.step();  // 3400 ms = T_Lock1
+    CHECK(s.o.mode == FmMode::US_COAST, "達 T_Lock1 進 US_COAST");
+    s.step(1500);
+    CHECK(s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE, "T_Lock1 + 1500 ms 開傘");
+  }
+}
+
+static void cpBreakwireHalUnit() {
+  std::printf("CP-US-BW-HAL（SimBreakwireHal 預設連著、腳位紀錄與斷開注入）\n");
+  SimBreakwireHal hal;
+  CHECK(!hal.configured() && !hal.isBroken(), "預設未設定、連著（LOW）");
+  hal.configure(21);
+  CHECK(hal.configured() && hal.configuredGpio() == 21, "configure 記錄 GPIO21");
+  CHECK(!hal.readBroken(21) && hal.lastReadGpio() == 21 && hal.readCount() == 1, "預設讀回連著（false）");
+  hal.setBroken(true);
+  CHECK(hal.readBroken(21) && hal.readCount() == 2, "注入斷開後讀回 true");
+}
 
 // ---------------------------------------------------------------- FM-20 重啟恢復（Issue #81）
 // Edward 2026-12-04 更正：恢復＝管線清空後重算，不是重設飛行狀態。FmState 一個欄位都不能動。
@@ -584,6 +1280,18 @@ FmState dirtyState() {
   st.sep_fired = st.chute_ds_fired = st.chute_us_fired = true;
   st.abort_done = st.fire_latched = st.us_chute_inhibit = true;
   st.pulse_sep = st.pulse_chute_ds = st.pulse_chute_us = true;
+  st.us_bw_open_ticks = 12;
+  st.us_bw_debounced = true;
+  st.us_bw_broken_after_lock = true;
+  st.us_sep_suspect = true;
+  st.t_us_bw_break_s = 5.0;
+  st.t_us_mpu_spike_s = 5.1;
+  st.us_mpu_bad_ticks = 7;
+  st.us_mpu_good_ticks = 3;
+  st.us_mpu_nogo = true;
+  st.us_bw_pad_bad_ticks = 9;
+  st.us_bw_pad_good_ticks = 4;
+  st.us_bw_nogo = true;
   return st;
 }
 
@@ -596,7 +1304,13 @@ bool sameState(const FmState& a, const FmState& b) {
          a.chute_ds_fired == b.chute_ds_fired && a.chute_us_fired == b.chute_us_fired &&
          a.abort_done == b.abort_done && a.fire_latched == b.fire_latched &&
          a.us_chute_inhibit == b.us_chute_inhibit && a.pulse_sep == b.pulse_sep &&
-         a.pulse_chute_ds == b.pulse_chute_ds && a.pulse_chute_us == b.pulse_chute_us;
+         a.pulse_chute_ds == b.pulse_chute_ds && a.pulse_chute_us == b.pulse_chute_us &&
+         a.us_bw_open_ticks == b.us_bw_open_ticks && a.us_bw_debounced == b.us_bw_debounced &&
+         a.us_bw_broken_after_lock == b.us_bw_broken_after_lock && a.us_sep_suspect == b.us_sep_suspect &&
+         a.us_mpu_bad_ticks == b.us_mpu_bad_ticks && a.us_mpu_good_ticks == b.us_mpu_good_ticks &&
+         a.us_mpu_nogo == b.us_mpu_nogo && a.us_bw_pad_bad_ticks == b.us_bw_pad_bad_ticks &&
+         a.us_bw_pad_good_ticks == b.us_bw_pad_good_ticks && a.us_bw_nogo == b.us_bw_nogo &&
+         a.t_us_bw_break_s == b.t_us_bw_break_s && a.t_us_mpu_spike_s == b.t_us_mpu_spike_s;
 }
 
 }  // namespace
@@ -745,6 +1459,8 @@ static void cpRestartThenNormal() {
         v += a.in.accel_u_mps2 * 1e-3f;
         a.in.v_est_mps = b.in.v_est_mps = std::fabs(v);
       } else {
+        a.in.mpu_valid = b.in.mpu_valid = true;
+        a.in.mpu_accel_mag_mps2 = b.in.mpu_accel_mag_mps2 = (k >= 920 && k < 1200) ? 35.0f : 2.0f;
         if (k == 5000) a.in.sep_switch_open = b.in.sep_switch_open = true;
         if (k == 15000) a.in.contact_us = b.in.contact_us = true;
       }
@@ -798,6 +1514,23 @@ int main() {
   cpAbortFollowUp();
   cpLandMax();
   cpUs();
+  cpUsPadPullFallbackChute();
+  cpUsBreakBeforeLock();
+  cpUsAbortBeforeLock();
+  cpUsDualConfirmExact();
+  cpUsBreakOnlyThenLock1();
+  cpUsBreakOnlyAfterLock1();
+  cpUsDebounceChatter();
+  cpUsFailsafeBackup();
+  cpUsPadMpuCheck();
+  cpUsPadBreakwireCheck();
+  cpUsPadNoGoAfterLiftoff();
+  cpUsFallbackMpuDeadOnPad();
+  cpUsFallbackMpuStuck();
+  cpUsFallbackRebootBrokenAtBoot();
+  cpUsFallbackRebootIntactThenBreak();
+  cpUsSpikeIgnoreNonFinite();
+  cpBreakwireHalUnit();
   cpRestartPowerOn();
   cpRestartReasons();
   cpRestartPreserve();
@@ -807,6 +1540,6 @@ int main() {
     std::printf("FlightModeCore: FAIL (%d)\n", g_fail);
     return 1;
   }
-  std::printf("FlightModeCore: PASS（27 組）\n");
+  std::printf("FlightModeCore: PASS（44 組）\n");
   return 0;
 }

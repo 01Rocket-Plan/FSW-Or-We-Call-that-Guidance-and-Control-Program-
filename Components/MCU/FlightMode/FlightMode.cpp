@@ -40,6 +40,9 @@ FlightMode::FlightMode(const char* compName)
       m_chuteSeq(0),
       m_tlmDiv(0),
       m_warnedIncomplete(false),
+      m_lastMpu_s(-1.0),
+      m_usBreakwireGpio(21),
+      m_discreteCount(0),
       m_resetCause(ResetCause::POWER_ON),
       m_hooks(nullptr) {}
 
@@ -67,6 +70,11 @@ void FlightMode::loadParams() {
   // prmDb 有存 role（VALID）→ 用 prmDb；否則用拓樸指定的部署角色
   const FmRole role = (v == Fw::ParamValid::VALID) ? ((r == FmRoleId::US) ? FmRole::US : FmRole::DS) : m_deployRole;
   applyRole(role);
+  Fw::ParamValid vGpio;
+  const U8 bwGpio = this->paramGet_usBreakwireGpio(vGpio);
+  if (vGpio == Fw::ParamValid::VALID || vGpio == Fw::ParamValid::DEFAULT) {
+    m_usBreakwireGpio = bwGpio;
+  }
   // [FM-P] 門檻參數 → FmParams（Edward 加 param 後在這裡搬）
 }
 
@@ -94,6 +102,7 @@ void FlightMode::uvIn_handler(FwIndexType, const RocketTypes::UvState& st) {
 // [FM-IN-2／3] 只搬資料。無效樣本不更新（保持上一筆；開機預設 false）。
 void FlightMode::discreteIn_handler(FwIndexType, const RocketTypes::DiscreteSample& s) {
   if (!s.get_hdr().get_valid()) return;
+  ++m_discreteCount;
   m_in.sep_switch_open = s.get_sepSwitchOpen();
   if (m_core.role() == FmRole::US) {
     m_in.contact_us = s.get_groundContact();
@@ -103,6 +112,18 @@ void FlightMode::discreteIn_handler(FwIndexType, const RocketTypes::DiscreteSamp
 }
 
 // [FM-03] 只搬資料。linkOk＝UmbilicalLink 判定架狀態夠新（padLinkTimeout_s）。
+void FlightMode::mpuIn_handler(FwIndexType, const RocketTypes::Mpu6050Sample& s) {
+  if (!s.get_hdr().get_valid()) {
+    m_in.mpu_valid = false;
+    m_in.mpu_accel_mag_mps2 = 0.0f;
+    return;
+  }
+  const auto& a = s.get_accel_sensor_mps2();
+  m_in.mpu_valid = true;
+  m_in.mpu_accel_mag_mps2 = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+  m_lastMpu_s = this->nowSeconds();
+}
+
 void FlightMode::padStatusIn_handler(FwIndexType, const Components::PadState& padState, F32 countdown_s, U8 flags,
                                      bool linkOk) {
   m_in.padLinkOk = linkOk;
@@ -135,6 +156,21 @@ void FlightMode::emitOutputs(const FmOutputs& o) {
       // side＝SEP_FAIL 側傘
       this->chuteCmdOut_out(0, RocketTypes::ChuteCmd(this->nowSeconds(), ++m_chuteSeq, RocketTypes::Stage::DS,
                                                      o.chuteDsSide, true));
+    }
+  }
+  for (int i = 0; i < o.nEvents; ++i) {
+    if (o.events[i] == FmEvent::US_SEP_SUSPECT) {
+      this->log_WARNING_HI_UsSepSuspect();
+    } else if (o.events[i] == FmEvent::US_BACKUP_CHUTE) {
+      this->log_WARNING_HI_UsBackupChuteCommanded();
+    } else if (o.events[i] == FmEvent::US_MPU_NOGO) {
+      this->log_WARNING_HI_UsMpuNoGo();
+    } else if (o.events[i] == FmEvent::US_MPU_GO) {
+      this->log_ACTIVITY_HI_UsMpuGo();
+    } else if (o.events[i] == FmEvent::US_BW_NOGO) {
+      this->log_WARNING_HI_UsBreakwireNoGo();
+    } else if (o.events[i] == FmEvent::US_BW_GO) {
+      this->log_ACTIVITY_HI_UsBreakwireGo();
     }
   }
   if (o.chuteUs) {
@@ -174,6 +210,11 @@ void FlightMode::schedIn_handler(FwIndexType, U32) {
     this->bootCheck();
   }
   m_in.t_s = this->nowSeconds();
+  // UsMpu6050 跑 rg100Hz（10 ms 一筆）；若超過 50 ms 未更新（FAULT／停送），標記 mpu_valid=false
+  if (m_lastMpu_s >= 0.0 && (m_in.t_s - m_lastMpu_s) > 0.050) {
+    m_in.mpu_valid = false;
+    m_in.mpu_accel_mag_mps2 = 0.0f;
+  }
   FmOutputs o;
   m_core.tick(m_in, m_cmd, o);
   m_cmd = FmGroundCmd();  // 地面指令是單拍

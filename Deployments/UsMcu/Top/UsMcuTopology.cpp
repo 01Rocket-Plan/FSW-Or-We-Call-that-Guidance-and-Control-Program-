@@ -42,6 +42,8 @@ void setupTopology(const TopologyState& state) {
   configureTopology();
   readParameters();
   loadParameters();
+  // [FM-18b] 以 FlightMode FPP 參數 usBreakwireGpio（預設 GPIO21）設定斷線輸入腳位（ESP32 讀硬體、SIL 用預設連著模擬）
+  usBreakwire.configureGpio(flightMode.usBreakwireGpio());
   startTasks(state);
   // 飛行紀錄器開機即開始收／寫（不靠 GDS START）。CARD_ROLE 設為 US_LOG。
   // 放在 startTasks 之後，EnterReady 事件才進 logger 任務。
@@ -66,6 +68,10 @@ void teardownTopology(const TopologyState& state) {
   Fw::Logger::log("UsMcu sdLogger writeCount=%u dropCount=%u sdBusyCount=%u mediaBytes=%lu\n",
                   sdLogger.writeCount(), sdLogger.dropCount(), sdLogger.sdBusyCount(),
                   static_cast<unsigned long>(sdLogger.media().image().size()));
+  Fw::Logger::log("UsMcu usBreakwire gpio=%u samples=%u flightMode discreteCount=%u\n",
+                  static_cast<unsigned>(usBreakwire.gpio()),
+                  static_cast<unsigned>(usBreakwire.sampleCount()),
+                  static_cast<unsigned>(flightMode.discreteCount()));
   tearDownComponents(state);
   deinitComponents(state);
 }

@@ -36,6 +36,7 @@ module UsMcu {
   # ---------------------------------------------------------------- MCU 組（US 不含控制律）
   instance platform: Mcu.Platform base id 0x1000
   instance flightMode: Mcu.FlightMode base id 0x1400
+  instance usBreakwire: Mcu.BreakwireDriver base id 0x1480
 
   # ---------------------------------------------------------------- 環境感測／紀錄（SIL 用 Sim；真機換本尊：UsMpu6050 0x4200、UsDht22 0x4300、SdLogger 0x2000）
   @ US MPU6050（僅記錄）。Base ID 0x4280 ＝ 0x4200 + 0x80

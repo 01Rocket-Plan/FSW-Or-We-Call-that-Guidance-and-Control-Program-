@@ -27,6 +27,12 @@ class FlightMode final : public FlightModeComponentBase {
   //! 管線清空後重算，FlightMode 狀態不動。要在 rg1kHz 鏈同一個執行緒呼叫（或速率群組停著時）。
   void recover(ResetCause cause);
 
+  //! [FM-18b] 上級斷線偵測 GPIO 腳位（由 FPP 參數 usBreakwireGpio 載入，預設 21；拓樸傳給 BreakwireDriver）。
+  U8 usBreakwireGpio() const { return m_usBreakwireGpio; }
+
+  //! [FM-IN-2／3] discreteIn 收到的有效樣本計數（SIL／驗證用）。
+  U32 discreteCount() const { return m_discreteCount; }
+
  private:
   void applyRole(FmRole role);
   void schedIn_handler(FwIndexType portNum, U32 context) override;
@@ -35,6 +41,7 @@ class FlightMode final : public FlightModeComponentBase {
   void discreteIn_handler(FwIndexType portNum, const RocketTypes::DiscreteSample& s) override;
   void padStatusIn_handler(FwIndexType portNum, const Components::PadState& padState, F32 countdown_s, U8 flags,
                            bool linkOk) override;
+  void mpuIn_handler(FwIndexType portNum, const RocketTypes::Mpu6050Sample& s) override;
   void parameterUpdated(FwPrmIdType id) override;
   void parametersLoaded() override;
 
@@ -53,6 +60,9 @@ class FlightMode final : public FlightModeComponentBase {
   U32 m_chuteSeq;
   U32 m_tlmDiv;
   bool m_warnedIncomplete;
+  F64 m_lastMpu_s;
+  U8 m_usBreakwireGpio;
+  U32 m_discreteCount;
   ResetCause m_resetCause;
   IRecoveryHooks* m_hooks;
 };

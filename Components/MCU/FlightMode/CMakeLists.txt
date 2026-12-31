@@ -6,3 +6,6 @@ set(SOURCE_FILES
 )
 set(MOD_DEPS RocketTypes Components_Power_NvFlags Components_Wireless_UmbilicalLink Components_MCU_Platform)
 register_fprime_module()
+
+# 上級分離斷線偵測驅動（GPIO21／SIL 模擬來源）
+add_fprime_subdirectory("${CMAKE_CURRENT_LIST_DIR}/BreakwireDriver")
