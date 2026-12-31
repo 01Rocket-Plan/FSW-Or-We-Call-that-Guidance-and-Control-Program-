@@ -7,9 +7,10 @@ namespace Components {
 namespace {
 enum DropReason : U8 { DROP_NOT_READY = 1, DROP_SEQ = 2, DROP_INVALID = 3 };
 enum FaultReason : U8 { FAULT_SELFTEST = 1, FAULT_MODEL_ROLE = 3 };
-// 3×MG996R 環排 120°（SSS §7、Edward 2026-11-10 #38／#42 A4）
-constexpr U8 kSepChannels = 3;
-constexpr U8 kSepBits = 0x07;
+// 2×MG92B 左右各一（PINMAP §1、§3）：bit0 = SEP_L，bit1 = SEP_R。
+// 兩顆同一拍一起釋放，沒有錯開。FlightMode 仍送 0x07（不改 FlightMode），bit2 在這裡被遮掉。
+constexpr U8 kSepChannels = 2;
+constexpr U8 kSepBits = 0x03;
 }  // namespace
 
 SepServoDriver::SepServoDriver(const char* compName)
@@ -25,16 +26,16 @@ SepServoDriver::SepServoDriver(const char* compName)
       m_pwmConfigured(false),
       m_ledcTimerId(ServoPwmPins::SEP_LEDC_TIMER),
       m_gpioN(0),
-      m_lock_us(Mg996rLimits::kPulseMinUs),
-      m_fire_us(Mg996rLimits::kPulseMaxUs),
+      m_lock_us(Mg92bLimits::kLockUs),
+      m_fire_us(Mg92bLimits::kFireUs),
       m_fireHold_s(0.5f),
-      m_min_us(Mg996rLimits::kPulseMinUs),
-      m_max_us(Mg996rLimits::kPulseMaxUs),
+      m_min_us(Mg92bLimits::kPulseMinUs),
+      m_max_us(Mg92bLimits::kPulseMaxUs),
       m_selftestDeadline_s(1.0f),
-      m_model(Components::ServoModel::MG996R),
+      m_model(Components::ServoModel::MG92B),
       m_role(Components::ServoRole::SEP) {
   for (U8 i = 0; i < 4; ++i) {
-    m_out_us[i] = Mg996rLimits::kPulseMinUs;  // lock_us default
+    m_out_us[i] = Mg92bLimits::kLockUs;  // lock_us default
     m_fireStart_s[i] = 0.0;
   }
   for (U8 i = 0; i < kSepChannels; ++i) {
@@ -119,9 +120,9 @@ void SepServoDriver::ensurePwmConfigured() {
 }
 
 U16 SepServoDriver::clampUs(U16 raw) const {
-  // Model hard limits from Mg996rCore, then optional tighter param window.
+  // Model hard limits from Mg92bCore, then optional tighter param window.
   bool modelClamped = false;
-  U16 used = m_mg996r.clampPulseUs(raw, modelClamped);
+  U16 used = m_mg92b.clampPulseUs(raw, modelClamped);
   (void)modelClamped;
   if (used < m_min_us) {
     return m_min_us;
@@ -133,7 +134,7 @@ U16 SepServoDriver::clampUs(U16 raw) const {
 }
 
 bool SepServoDriver::modelRoleOk() const {
-  return m_model == Components::ServoModel::MG996R && m_role == Components::ServoRole::SEP;
+  return m_model == Components::ServoModel::MG92B && m_role == Components::ServoRole::SEP;
 }
 
 U8 SepServoDriver::readFiredMask() {

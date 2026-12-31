@@ -4,7 +4,7 @@
 // \brief  抽象 PWM 輸出介面；驅動只呼叫本類，不碰 LEDC／TIMx 等後端 API
 //
 // 契約：init(ch, pin, freq_hz)／setPulse_us(ch, us)／disable(ch)
-// Backend A（現行）：ESP32 LEDC high-speed；host stub。
+// Backend A（現行）：ESP32-S3 LEDC low-speed（S3 只有這一種模式）；host stub。
 // Backend B（設計見 v0.5 文件，程式尚未實作）：目標 MCU 硬體 timer PWM，
 //   否則 timer-ISR 軟體 PWM。
 // 不 sleep；不取系統時鐘（由驅動用 F´ Time）。
@@ -25,7 +25,7 @@ struct PwmOutChannel {
 //! 相容舊名
 using ServoPwmChannel = PwmOutChannel;
 
-//! 抽象 PwmOut（最多 4 路／實例；雲台用前 2 路）
+//! 抽象 PwmOut（最多 4 路／實例）
 class PwmOut {
  public:
   static constexpr U8 kMaxChannels = 4;

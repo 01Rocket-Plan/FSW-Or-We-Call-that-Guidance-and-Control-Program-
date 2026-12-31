@@ -398,12 +398,12 @@ void test_static_ip_and_dhcp_config() {
 }
 
 void test_distinct_node_udp_ports() {
-  // 三個 STA 客戶端各有獨立地面 UDP 埠（DsMcu 4211 / UsMcu 4212 / ESP32-CAM 4213）
-  const uint16_t ports[3] = {4211u, 4212u, 4213u};
-  const uint32_t ips[3] = {0xC0A8040Bu, 0xC0A8040Cu, 0xC0A8040Du};
-  WifiHalSim hals[3];
+  // 四個 STA 客戶端各有獨立地面 UDP 埠（DsMcu 4211 / UsMcu 4212 / DsCam 4213 / UsCam 4214）
+  const uint16_t ports[4] = {4211u, 4212u, 4213u, 4214u};
+  const uint32_t ips[4] = {0xC0A8040Bu, 0xC0A8040Cu, 0xC0A8040Du, 0xC0A8040Eu};
+  WifiHalSim hals[4];
   FakeCredStore creds;
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < 4; ++i) {
     WifiRadioConfig c;
     c.staticIp = ips[i];
     c.subnetMask = 0xFFFFFF00u;
@@ -415,11 +415,57 @@ void test_distinct_node_udp_ports() {
     CHECK(core.configure(c));
     CHECK(core.init());
     CHECK(hals[i].lastConfig().staticIp == ips[i]);
+    CHECK(hals[i].lastConfig().localPort == ports[i]);
     CHECK(hals[i].lastConfig().peerPort == ports[i]);
   }
-  CHECK(hals[0].lastConfig().peerPort != hals[1].lastConfig().peerPort);
-  CHECK(hals[1].lastConfig().peerPort != hals[2].lastConfig().peerPort);
-  CHECK(hals[0].lastConfig().peerPort != hals[2].lastConfig().peerPort);
+  for (int i = 0; i < 4; ++i) {
+    CHECK(hals[i].lastConfig().staticIp != 0xC0A80401u);  // 不與地面 AP 重複
+    for (int j = i + 1; j < 4; ++j) {
+      CHECK(hals[i].lastConfig().peerPort != hals[j].lastConfig().peerPort);
+      CHECK(hals[i].lastConfig().localPort != hals[j].lastConfig().localPort);
+      CHECK(hals[i].lastConfig().staticIp != hals[j].lastConfig().staticIp);
+    }
+  }
+}
+
+void test_uscam_static_ip_and_port() {
+  // 第四個節點 UsCam：192.168.4.14/24，閘道與地面 AP 192.168.4.1，UDP 4214
+  const uint32_t usCamIp = (192u << 24) | (168u << 16) | (4u << 8) | 14u;
+  CHECK(usCamIp == 0xC0A8040Eu);
+  CHECK(isValidStaticIpConfig(usCamIp, 0xFFFFFF00u, 0xC0A80401u));
+  CHECK(isValidStaticIpConfig(usCamIp, 0xFFFFFF00u, 0u));
+  CHECK(!isValidStaticIpConfig(usCamIp, 0u, 0xC0A80401u));             // 零遮罩
+  CHECK(!isValidStaticIpConfig(usCamIp, 0xFF00FF00u, 0xC0A80401u));    // 非連續遮罩
+  CHECK(!isValidStaticIpConfig(usCamIp, 0xFFFFFF00u, usCamIp));        // staticIp == gatewayIp
+  CHECK(!isValidStaticIpConfig(usCamIp, 0xFFFFFF00u, 0xC0A80501u));    // 閘道不同子網
+
+  WifiHalSim hal;
+  FakeCredStore creds;
+  WifiLinkCore core(hal, creds);
+  WifiRadioConfig c;
+  c.mode = WifiHalMode::STA;
+  c.staticIp = usCamIp;
+  c.subnetMask = 0xFFFFFF00u;
+  c.gatewayIp = 0xC0A80401u;
+  c.peerIp = 0xC0A80401u;
+  c.localPort = 4214u;
+  c.peerPort = 4214u;
+  CHECK(core.configure(c));
+
+  WifiRadioConfig bad = c;
+  bad.gatewayIp = 0xC0A80501u;
+  CHECK(!core.configure(bad));
+  CHECK(core.config().staticIp == usCamIp);
+  CHECK(core.config().gatewayIp == 0xC0A80401u);
+  CHECK(core.config().peerPort == 4214u);
+
+  CHECK(core.init());
+  CHECK(hal.lastConfig().staticIp == 0xC0A8040Eu);
+  CHECK(hal.lastConfig().subnetMask == 0xFFFFFF00u);
+  CHECK(hal.lastConfig().gatewayIp == 0xC0A80401u);
+  CHECK(hal.lastConfig().peerIp == 0xC0A80401u);
+  CHECK(hal.lastConfig().localPort == 4214u);
+  CHECK(hal.lastConfig().peerPort == 4214u);
 }
 
 void test_nonblocking_reconnect_backoff() {
@@ -635,6 +681,9 @@ void test_static_ip_validation() {
   // 合法案例
   CHECK(isValidStaticIpConfig(0u, 0u, 0u));                                          // DHCP
   CHECK(isValidStaticIpConfig(0xC0A8040Bu, 0xFFFFFF00u, 0xC0A80401u));               // 192.168.4.11/24 gw .1
+  CHECK(isValidStaticIpConfig(0xC0A8040Cu, 0xFFFFFF00u, 0xC0A80401u));               // 192.168.4.12/24 UsMcu
+  CHECK(isValidStaticIpConfig(0xC0A8040Du, 0xFFFFFF00u, 0xC0A80401u));               // 192.168.4.13/24 DsCam
+  CHECK(isValidStaticIpConfig(0xC0A8040Eu, 0xFFFFFF00u, 0xC0A80401u));               // 192.168.4.14/24 UsCam
   CHECK(isValidStaticIpConfig(0xC0A8040Bu, 0xFFFFFF00u, 0u));                        // 合法靜態 IP、不設閘道
 
   // 不合法案例
@@ -711,6 +760,7 @@ int WifiDriverLegacyMain() {
       {"rx_datagram_boundary_and_ring_overflow", test_rx_datagram_boundary_and_ring_overflow},
       {"reconnect_failure_does_not_advance_backoff", test_reconnect_failure_does_not_advance_backoff},
       {"static_ip_validation", test_static_ip_validation},
+      {"uscam_static_ip_and_port", test_uscam_static_ip_and_port},
   };
   for (const T& t : tests) {
     const int before = g_fail;

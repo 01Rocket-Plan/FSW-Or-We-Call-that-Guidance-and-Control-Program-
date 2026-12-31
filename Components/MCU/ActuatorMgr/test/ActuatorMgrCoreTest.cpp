@@ -147,37 +147,34 @@ static void testSep() {
     m.setUv(3);  // UV_CRITICAL：分離仍要走
     CHECK(m.pushSep(c, 1.0), "收下");
     m.step(1.0, o, s);
-    CHECK(s.send && s.channelMask == 0x07, "stagger=0 → 三顆一起");
+    CHECK(s.send && s.channelMask == 0x03, "FlightMode 的 0x07 → 左右兩顆 0x03 同一拍一起轉出");
     m.step(1.001, o, s);
     CHECK(!s.send, "只送一次");
     CHECK(!m.pushSep(c, 1.002), "同 seq 再來 → 丟棄");
   }
   {
+    // 只有舊第三顆的 bit2 → 沒有東西要放
     ActuatorMgrCore m;
-    ActuatorMgrParams p;
-    p.sepStagger_s = 0.010f;
-    m.setParams(p);
     SepIn c;
-    c.seq = 5;
-    c.channelMask = 0x07;
+    c.seq = 9;
+    c.channelMask = 0x04;
     c.valid = true;
-    m.pushSep(c, 2.0);
-    uint8_t seen = 0;
-    int sends = 0;
-    double firstT = -1, lastT = -1;
-    for (int k = 0; k <= 30; ++k) {
-      const double tt = 2.0 + k * 1e-3;
-      m.step(tt, o, s);
-      if (s.send) {
-        CHECK((s.channelMask & (s.channelMask - 1)) == 0, "錯開時一次只放一顆");
-        seen |= s.channelMask;
-        ++sends;
-        if (firstT < 0) firstT = tt;
-        lastT = tt;
-      }
-    }
-    CHECK(sends == 3 && seen == 0x07, "三顆都放了");
-    CHECK(std::fabs((lastT - firstT) - 0.020) < 1.5e-3, "首末相隔 2×10 ms");
+    CHECK(m.pushSep(c, 3.0), "收下");
+    m.step(3.0, o, s);
+    CHECK(!s.send && m.pendingSepMask() == 0, "bit2 被遮掉，不轉發");
+  }
+  {
+    // 只要求左邊
+    ActuatorMgrCore m;
+    SepIn c;
+    c.seq = 10;
+    c.channelMask = 0x05;  // bit0 + 舊 bit2
+    c.valid = true;
+    CHECK(m.pushSep(c, 4.0), "收下");
+    m.step(4.0, o, s);
+    CHECK(s.send && s.channelMask == 0x01, "只剩 SEP_L");
+    m.step(4.001, o, s);
+    CHECK(!s.send, "只送一次");
   }
 }
 
@@ -187,20 +184,18 @@ static void testRecoveryFlush() {
   ServoOut o;
   SepOut s;
   ActuatorMgrCore m;
-  ActuatorMgrParams p;
-  p.sepStagger_s = 0.010f;
-  m.setParams(p);
+  m.setParams(ActuatorMgrParams());
   double t = 0;
   run(m, t, 200, 0.3f, o, s);
   CHECK(!o.locked && o.pulse_us[0] > 1550, "前提：已打舵");
-  // 排一個待送分離（三顆錯開）：先放第一顆之前就恢復
+  // 排一個待送分離（左右兩顆）：轉出之前就恢復
   SepIn c;
   c.seq = 7;
   c.channelMask = 0x07;
   c.valid = true;
   CHECK(m.pushSep(c, t), "收下 SepCmd");
   const uint8_t pendingBefore = m.pendingSepMask();
-  CHECK(pendingBefore == 0x07, "前提：待送分離遮罩 0x07");
+  CHECK(pendingBefore == 0x03, "前提：待送分離遮罩 0x03（左右兩顆）");
 
   m.flushServoStale();
   CHECK(m.pendingSepMask() == pendingBefore, "分離排程不動（待送遮罩原樣）");
@@ -208,15 +203,15 @@ static void testRecoveryFlush() {
   m.step(t, o, s);  // 沒有新 FinCmd：舵機回中
   CHECK(o.locked && o.reason == LockReason::NO_CMD, "清空後沒新 FinCmd → 鎖中位");
   for (int i = 0; i < 4; ++i) CHECK(o.pulse_us[i] == 1500, "四路回中位 1500（速率限制狀態歸零）");
-  CHECK(s.send && s.channelMask == 0x01, "分離照送：第一顆（錯開）沒被清掉");
-  // 分離繼續錯開送完
-  uint8_t seen = s.channelMask;
+  CHECK(s.send && s.channelMask == 0x03, "分離照送：左右兩顆沒被清掉");
+  // 之後不再重送
+  bool resent = false;
   for (int k = 0; k < 40; ++k) {
     t += 1e-3;
     m.step(t, o, s);
-    if (s.send) seen |= s.channelMask;
+    if (s.send) resent = true;
   }
-  CHECK(seen == 0x07 && m.pendingSepMask() == 0, "三顆最後都放了");
+  CHECK(!resent && m.pendingSepMask() == 0, "左右兩顆已一起轉出，之後不重送");
   CHECK(!m.pushSep(c, t), "SepCmd 序號記憶不動：同 seq 仍丟棄（不會重送）");
   // 新 FinCmd 進來 → 從 0 平滑起步
   run(m, t, 1, 0.3f, o, s);

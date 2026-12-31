@@ -3,6 +3,7 @@
 // \author MCU 組（EdwardWang+Claude）
 // ======================================================================
 #include "Components/MCU/Platform/Platform.hpp"
+#include "Components/MCU/Platform/Esp32S3Pins.hpp"  // M1：ESP32-S3 腳位表（編譯期檢查隨 Platform 一起編）
 
 namespace Mcu {
 

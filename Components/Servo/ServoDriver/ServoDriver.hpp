@@ -1,4 +1,4 @@
-// ServoDriver.hpp — SG90 PWM driver (TAIL/GIMBAL); handshake + 50 Hz ZOH. Base 0x3000 / 0x3200.
+// ServoDriver.hpp — SG90 PWM driver (TAIL); handshake + 50 Hz ZOH. Base 0x3000.
 #ifndef COMPONENTS_SERVODRIVER_HPP
 #define COMPONENTS_SERVODRIVER_HPP
 
