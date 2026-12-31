@@ -22,14 +22,14 @@ uint16_t ActuatorMgrCore::toPulse(int ch, float servoAngle_rad, bool& clamped) c
 }
 
 bool ActuatorMgrCore::pushSep(const SepIn& c, double now_s) {
+  (void)now_s;  // 介面保留；沒有錯開後不再需要時間
   if (!c.valid || (m_haveSepSeq && c.seq <= m_lastSepSeq)) {
     ++m_sepDrop;
     return false;
   }
   m_haveSepSeq = true;
   m_lastSepSeq = c.seq;
-  const uint8_t req = static_cast<uint8_t>(c.channelMask & 0x0Fu);
-  if ((req & ~m_sepPending) != 0 && m_sepPending == 0) m_sepNext_s = now_s;  // 佇列空 → 立刻開始
+  const uint8_t req = static_cast<uint8_t>(c.channelMask & kSepBits);
   m_sepPending = static_cast<uint8_t>(m_sepPending | req);
   return true;
 }
@@ -87,13 +87,9 @@ void ActuatorMgrCore::step(double now_s, ServoOut& o, SepOut& sep) {
 
   // ---------------- 分離
   sep.send = false;
-  if (m_sepPending != 0 && now_s >= m_sepNext_s) {
-    uint8_t mask = m_sepPending;
-    if (m_p.sepStagger_s > 0.0f) {
-      mask = static_cast<uint8_t>(m_sepPending & (~m_sepPending + 1u));  // 最低位
-      m_sepNext_s = now_s + m_p.sepStagger_s;
-    }
-    m_sepPending = static_cast<uint8_t>(m_sepPending & ~mask);
+  if (m_sepPending != 0) {  // 下一拍一起轉出
+    const uint8_t mask = m_sepPending;  // 左右兩顆同一拍一起轉出
+    m_sepPending = 0;
     sep.send = true;
     sep.t_s = now_s;
     sep.seq = ++m_sepOutSeq;

@@ -11,8 +11,10 @@ enum class DrvState : uint8_t { OFF, INIT, SELFTEST, READY, FAULT };
 enum class UvState : uint8_t { NOMINAL, UV_WARN, UV_SHED, UV_CRITICAL };
 enum class DropReason : uint8_t { NOT_READY, SEQ_DUP, SEQ_BACKWARD, INVALID };
 enum class FaultReason : uint8_t { SELFTEST_FAIL, SELFTEST_TIMEOUT, NV_READ_FAIL, MODEL_ROLE_MISMATCH };
-enum class ServoModel : uint8_t { SG90 = 0, MG996R = 1 };
-enum class ServoRole : uint8_t { TAIL = 0, GIMBAL = 1, SEP = 2 };
+// 數值必須與 FPP Components.ServoModel 相同（Sim 外殼直接轉數值）。MG996R 已無驅動使用，只保留數值。
+enum class ServoModel : uint8_t { SG90 = 0, MG996R = 1, MG92B = 2 };
+// GIMBAL = 1 只保留數值（上級雲台已取消）；CHUTE = 3 是上級開傘（ChuteCore 使用）。
+enum class ServoRole : uint8_t { TAIL = 0, GIMBAL = 1, SEP = 2, CHUTE = 3 };
 enum class NeutralSource : uint8_t { CMD, TIMEOUT };
 
 struct ServoCmd { double t_s; uint32_t seq; uint16_t pulse_us[4]; bool lockNeutral; };
@@ -25,7 +27,7 @@ struct ISimHw {
   virtual bool selfTestDone(bool& fail) = 0;
 };
 
-// ---------------- 尾翼／雲台 ----------------
+// ---------------- 尾翼 ----------------
 struct ServoParams {
   uint16_t neutral_us = 1500, pulse_min_us = 1000, pulse_max_us = 2000;
   float cmd_timeout_s = 0.05f, pwm_hz = 50.0f, selftest_deadline_s = 1.0f;
@@ -87,13 +89,14 @@ class ServoSimCore {
   DropReason m_lastDrop{};
 };
 
-// ---------------- 分離 SEP_1..3（3×MG996R，SSS §7） ----------------
-constexpr uint8_t kSepCh = 3;
-constexpr uint8_t kSepBits = 0x07;
+// ---------------- 分離 SEP_L／SEP_R（2×MG92B 左右各一，PINMAP §1、§3） ----------------
+// bit0 = SEP_L，bit1 = SEP_R；兩顆同一拍一起釋放，沒有錯開。
+constexpr uint8_t kSepCh = 2;
+constexpr uint8_t kSepBits = 0x03;
 struct SepParams {
-  uint16_t lock_us = 1000, fire_us = 2000, pulse_min_us = 1000, pulse_max_us = 2000;
+  uint16_t lock_us = 1500, fire_us = 1542, pulse_min_us = 1000, pulse_max_us = 2000;
   float fire_hold_s = 0.5f, selftest_deadline_s = 1.0f, tick_hz = 50.0f;
-  ServoModel model = ServoModel::MG996R;
+  ServoModel model = ServoModel::MG92B;
   ServoRole role = ServoRole::SEP;
 };
 

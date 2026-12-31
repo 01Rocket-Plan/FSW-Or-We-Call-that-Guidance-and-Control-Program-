@@ -25,7 +25,7 @@ struct HumTempOut {
   float humidity_frac;
 };
 
-// 平台 I/O（ESP32 用 RMT 實作，Sim 用 Dht22SimIo）
+// 平台 I/O（UsMcu ESP32-S3 用 RMT 實作，Sim 用 Dht22SimIo）
 class IDht22Io {
  public:
   virtual ~IDht22Io() = default;

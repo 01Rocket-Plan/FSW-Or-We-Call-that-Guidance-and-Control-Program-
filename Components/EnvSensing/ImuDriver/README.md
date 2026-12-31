@@ -16,3 +16,9 @@
 ICM-20648 是「20948 太貴或缺貨時的**替代料**」，不是飛行中的熱備援。替代料不合進 main（不然換料時得動手術），
 保留在分支 `EnvSensing/EdwardWang-Claude/icm20648-alt`（＝移除前的雙顆版本）。真的要換料時：
 WHO_AM_I 改 `0xE0`、確認 I2C 位址，其餘暫存器兩顆相同（20948 只多了磁力計）。
+
+## ESP32-S3 腳位（2026-12-30）
+
+- DsMcu（ESP32-S3）I2C0，GPIO8＝SDA、GPIO9＝SCL；ICM-20948 預設位址 `0x69`（未改）。
+- 本次新增上述 I2C 常數，但尚未接到實際 I2C 驅動；目前兩級部署仍是 Linux SIL。尚未做實機測試。
+- 依據 `docs/hardware/PINMAP.md`（main `fad283e`）。完整變更、FPP 硬體型號與驗證結果見 [環境感測 README](../README.md)。
