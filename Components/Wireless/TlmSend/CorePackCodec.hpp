@@ -136,6 +136,34 @@ inline uint16_t getU16(const uint8_t* in, size_t off) {
   return static_cast<uint16_t>((static_cast<uint16_t>(in[off]) << 8) | in[off + 1]);
 }
 
+//! 由 RocketTypes::GnssFix 欄位（rad／m／hdop）轉成 GpsPack::Pack。
+//! NaN／無窮大安全轉為 0；超範圍夾住，避免 double→int32 未定義行為。
+//! 注意：GnssFix 帶的是無單位 hdop 而非水平精度 cm，[14..15] 暫填 clamp(round(hdop * 100), 0, 65535)（NaN／負值填 0）。
+inline Pack fromRadAndMeters(double lat_rad, double lon_rad, float altMsl_m, uint8_t fixType, uint8_t sats,
+                             float hdop) {
+  Pack p{};
+  constexpr double kRadTo1e7Deg = (180.0 / 3.14159265358979323846) * 1e7;
+  auto toClampedI32 = [](double v, double lo, double hi) -> int32_t {
+    if (v != v) return 0;  // NaN
+    if (v > hi) v = hi;
+    if (v < lo) v = lo;
+    return static_cast<int32_t>(v >= 0.0 ? (v + 0.5) : (v - 0.5));
+  };
+  p.lat_1e7 = toClampedI32(lat_rad * kRadTo1e7Deg, -900000000.0, 900000000.0);
+  p.lon_1e7 = toClampedI32(lon_rad * kRadTo1e7Deg, -1800000000.0, 1800000000.0);
+  p.alt_mm = toClampedI32(static_cast<double>(altMsl_m) * 1000.0, -2000000000.0, 2000000000.0);
+  p.fixType = fixType;
+  p.sats = sats;
+  const double hd = static_cast<double>(hdop);
+  if (hd != hd || hd <= 0.0) {
+    p.hAcc_cm = 0u;
+  } else {
+    const double scaled = hd * 100.0;
+    p.hAcc_cm = (scaled >= 65535.0) ? 65535u : static_cast<uint16_t>(scaled + 0.5);
+  }
+  return p;
+}
+
 //! 編碼；out 需 ≥ kPayloadBytes。回傳寫入長度（固定 16），失敗回 0
 inline size_t encode(const Pack& p, uint8_t* out, size_t cap) {
   if (out == nullptr || cap < kPayloadBytes) return 0;

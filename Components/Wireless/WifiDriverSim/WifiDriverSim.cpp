@@ -161,9 +161,32 @@ WifiDriverSim::WifiDriverSim(const char* compName)
       m_tlmDiv(0),
       m_restartCount(0),
       m_faultSince_s(0.0),
-      m_faultRetry_s(5.0) {
+      m_faultRetry_s(5.0),
+      m_defaultStaticIp(0xC0A8040Bu),
+      m_defaultLocalPort(4211u),
+      m_defaultPeerPort(4211u),
+      m_defaultPeerIp(0xC0A80401u),
+      m_defaultSubnetMask(0xFFFFFF00u),
+      m_defaultGatewayIp(0xC0A80401u) {
   new (m_implStorage) WifiDriverSimImpl(*this);
 }
+
+void WifiDriverSim::setNodeDefaults(U32 staticIp, U16 localPort, U16 peerPort, U32 peerIp, U32 subnetMask,
+                                    U32 gatewayIp) {
+  m_defaultStaticIp = staticIp;
+  m_defaultLocalPort = localPort;
+  m_defaultPeerPort = peerPort;
+  m_defaultPeerIp = peerIp;
+  m_defaultSubnetMask = subnetMask;
+  m_defaultGatewayIp = gatewayIp;
+}
+
+U32 WifiDriverSim::sentFrames() const { return impl().m_core.sentFrames(); }
+U32 WifiDriverSim::txDroppedCount() const { return impl().m_core.txDroppedCount() + impl().m_queueDrops; }
+bool WifiDriverSim::linkUp() const { return impl().m_link.linkUp(); }
+U32 WifiDriverSim::staticIp() const { return impl().m_link.config().staticIp; }
+U16 WifiDriverSim::localPort() const { return impl().m_link.config().localPort; }
+U16 WifiDriverSim::peerPort() const { return impl().m_link.config().peerPort; }
 
 WifiDriverSim::~WifiDriverSim() { impl().~WifiDriverSimImpl(); }
 
@@ -189,12 +212,18 @@ void WifiDriverSim::loadParams() {
   WifiRadioConfig c;
   c.hwModel = WifiHwKind::ESP32_INTERNAL_WIFI;
   c.mode = WifiHalMode::STA;
-  c.localPort = this->paramGet_localPort(v);
-  c.peerIp = this->paramGet_peerIp(v);
-  c.peerPort = this->paramGet_peerPort(v);
-  c.staticIp = this->paramGet_staticIp(v);
-  c.subnetMask = this->paramGet_subnetMask(v);
-  c.gatewayIp = this->paramGet_gatewayIp(v);
+  const U16 lp = this->paramGet_localPort(v);
+  c.localPort = (v == Fw::ParamValid::VALID) ? lp : m_defaultLocalPort;
+  const U32 pip = this->paramGet_peerIp(v);
+  c.peerIp = (v == Fw::ParamValid::VALID) ? pip : m_defaultPeerIp;
+  const U16 pp = this->paramGet_peerPort(v);
+  c.peerPort = (v == Fw::ParamValid::VALID) ? pp : m_defaultPeerPort;
+  const U32 sip = this->paramGet_staticIp(v);
+  c.staticIp = (v == Fw::ParamValid::VALID) ? sip : m_defaultStaticIp;
+  const U32 mask = this->paramGet_subnetMask(v);
+  c.subnetMask = (v == Fw::ParamValid::VALID) ? mask : m_defaultSubnetMask;
+  const U32 gw = this->paramGet_gatewayIp(v);
+  c.gatewayIp = (v == Fw::ParamValid::VALID) ? gw : m_defaultGatewayIp;
   im.m_link.configure(c);
 
   WifiReconnectConfig rc;

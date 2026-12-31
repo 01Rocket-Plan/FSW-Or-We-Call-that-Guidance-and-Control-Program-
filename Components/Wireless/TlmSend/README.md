@@ -52,6 +52,8 @@
 
 ## 待辦
 
-- `tlmIn` 埠（CorePack／GPS 真值來源）尚未接；`sample()` 目前以固定測試值（欄位全 0、旗標 0）填滿版面，讓空中幀大小真實。
+- `gnssIn`（`RocketTypes.GnssData`）已新增為選接輸入埠：收到 `GnssFix` 後經 `GpsPack::fromRadAndMeters` 轉存快取（`lat_rad`／`lon_rad` → `1e-7°`、`altMsl_m` → `mm`；因 `GnssFix` 帶的是無單位 `hdop` 而非 `hAcc_cm`，`[14..15]` 暫填 `clamp(round(hdop * 100), 0, 65535)`，NaN／負值填 0）。未接或尚未收到樣本時仍以全 0 版面送出。
+- 每部署設定：`setSource(TlmSource)` 與 `setDefaultRateDiv(apid, rateDiv)` 供不同部署調整來源與預設速率（`UsMcu` 設為 `TlmSource::US` 並預設停用 `CorePack`，若 `prmDb` 有存檔則以參數為準）。
+- `CorePack` 的真值來源埠（舵機／姿態 `tlmIn`）尚未接，仍以全 0 版面送出。
 - APID 數值待確認。
 - 相機分塊酬載上限由相機組定。

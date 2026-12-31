@@ -36,6 +36,18 @@ class WifiDriverSim final : public WifiDriverSimComponentBase {
   WifiHalSim& hal();
   const WifiHalSim& hal() const;
 
+  //! 設定每部署預設節點端點（prmDb 未存檔時生效；預設為 DsMcu 192.168.4.11:4211）
+  void setNodeDefaults(U32 staticIp, U16 localPort, U16 peerPort, U32 peerIp = 0xC0A80401u,
+                       U32 subnetMask = 0xFFFFFF00u, U32 gatewayIp = 0xC0A80401u);
+
+  //! 供 SIL 摘要紀錄（唯讀）
+  U32 sentFrames() const;
+  U32 txDroppedCount() const;
+  bool linkUp() const;
+  U32 staticIp() const;
+  U16 localPort() const;
+  U16 peerPort() const;
+
   //! 每幾拍寫一次遙測。rg100Hz 下 100＝1 Hz
   static constexpr U32 kTlmEveryTicks = 100;
   //! WifiDriverSimImpl 的儲存上限（.cpp 以 static_assert 檢查）
@@ -62,6 +74,12 @@ class WifiDriverSim final : public WifiDriverSimComponentBase {
   U32 m_restartCount;
   F64 m_faultSince_s;
   F64 m_faultRetry_s;
+  U32 m_defaultStaticIp;
+  U16 m_defaultLocalPort;
+  U16 m_defaultPeerPort;
+  U32 m_defaultPeerIp;
+  U32 m_defaultSubnetMask;
+  U32 m_defaultGatewayIp;
 };
 
 }  // namespace Components

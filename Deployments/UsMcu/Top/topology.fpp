@@ -31,6 +31,11 @@ module UsMcu {
     instance sdLogger
     instance nvFlags
 
+    instance tlmSend
+    instance comQueue
+    instance framer
+    instance linkDriver
+
     command connections instance CdhCore.cmdDisp
     event connections instance CdhCore.events
     telemetry connections instance CdhCore.tlmSend
@@ -72,6 +77,10 @@ module UsMcu {
       rateGroupDriver.CycleOut[Ports_RateGroups.rg100Hz] -> rg100Hz.CycleIn
       rg100Hz.RateGroupMemberOut[0] -> usMpu6050.schedIn
       rg100Hz.RateGroupMemberOut[1] -> sdLogger.schedIn
+      # [2] 預留給 PR #98（gnssDriver.schedIn），確保 GNSS 更新先於 tlmSend.run
+      rg100Hz.RateGroupMemberOut[3] -> tlmSend.run
+      rg100Hz.RateGroupMemberOut[4] -> comQueue.run
+      rg100Hz.RateGroupMemberOut[5] -> linkDriver.run
 
       rateGroupDriver.CycleOut[Ports_RateGroups.rg1Hz] -> rg1Hz.CycleIn
       rg1Hz.RateGroupMemberOut[0] -> CdhCore.tlmSend.Run
@@ -98,6 +107,26 @@ module UsMcu {
     connections UsRecord {
       usMpu6050.mpuOut -> sdLogger.mpu6050In
       usDht22.humTempOut -> sdLogger.humTempIn
+    }
+
+    # ------------------------------------------------------------ 無線下行鏈（WiFi STA＋UDP，192.168.4.12:4212）
+    connections WirelessDownlink {
+      # tlmSend 依優先層輸出 → comQueue 對應層（P0 留給關鍵事件來源，依 Issue #87 維持不接）
+      tlmSend.pktOut[0] -> comQueue.comIn[1]
+      tlmSend.pktOut[1] -> comQueue.comIn[2]
+      tlmSend.pktOut[2] -> comQueue.comIn[3]
+      tlmSend.pktOut[3] -> comQueue.comIn[4]
+
+      # comQueue → framer → linkDriver；linkDriver 忙碌／就緒回 comQueue
+      comQueue.buffOut -> framer.comIn
+      framer.framedOut -> linkDriver.dataIn
+      linkDriver.comStatusOut -> comQueue.comStatusIn
+
+      # 本 PR 不接上行（linkDriver.dataOut 維持不接，不含 UplinkAuth）。
+      # 待接：
+      #   comQueue.comIn[0] ← P0 事件來源（Issue #87，須另行核准）；
+      #   gnssDriver.fixOut[0] -> tlmSend.gnssIn（待 PR #98 合入後單行補接）；
+      #   linkDriver.healthOut → 健康監看
     }
 
   }
