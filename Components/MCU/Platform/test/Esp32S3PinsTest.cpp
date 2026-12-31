@@ -58,11 +58,15 @@ int main() {
   CHECK(!hasPin(Us::kTail1) && !hasPin(Us::kTail2) && !hasPin(Us::kTail3) && !hasPin(Us::kTail4), "US 沒有尾翼");
   CHECK(!hasPin(Us::kSepLeft) && !hasPin(Us::kSepRight), "US 沒有分離舵機");
   CHECK(!hasPin(Us::kUmbilicalUartTx) && !hasPin(Us::kUmbilicalUartRx), "US 沒有臍帶");
+  CHECK(Us::kUsBreakwire == 21, "US 上級分離斷線偵測 GPIO21");
+  CHECK(!hasPin(Ds::kUsBreakwire), "DS 沒有上級分離斷線偵測");
   {
-    const int8_t spare[] = {2, 6, 7, 14, 15, 16, 21, 38, 39, 40, 41, 42, 47, 48};
-    CHECK(UsPins::kSpareCount == 14, "US 備用腳 14 支");
-    for (int i = 0; i < 14; ++i) CHECK(inList(Us::kSpare, UsPins::kSpareCount, spare[i]), "US 備用腳清單");
-    CHECK(UsPins::kAssignedCount == 11, "US 已分配 11 支");
+    const int8_t spare[] = {2, 6, 7, 14, 15, 16, 38, 39, 40, 41, 42, 47, 48};
+    CHECK(UsPins::kSpareCount == 13, "US 備用腳 13 支");
+    for (int i = 0; i < 13; ++i) CHECK(inList(Us::kSpare, UsPins::kSpareCount, spare[i]), "US 備用腳清單");
+    CHECK(UsPins::kAssignedCount == 12, "US 已分配 12 支");
+    CHECK(inList(Us::kAssigned, UsPins::kAssignedCount, 21), "US GPIO21 已分配");
+    CHECK(!inList(Us::kSpare, UsPins::kSpareCount, 21), "US GPIO21 不再是備用");
   }
 
   std::printf("ST-PINS-RESERVED（兩級相同的保留腳）\n");
