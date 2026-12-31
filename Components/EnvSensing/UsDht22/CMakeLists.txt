@@ -7,4 +7,5 @@ set(SOURCE_FILES
   "${CMAKE_CURRENT_LIST_DIR}/UsDht22.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/UsDht22Sim.cpp"
 )
+set(MOD_DEPS Components_EnvSensing_Bus)
 register_fprime_module()

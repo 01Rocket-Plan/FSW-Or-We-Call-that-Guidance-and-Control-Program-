@@ -12,11 +12,12 @@
 
 換板＝只改 **板級設定**（`ServoPwmPins.hpp`／拓樸 `configure`）＋編譯期後端，驅動邏輯不變。
 
-## Backend A（現行）— ESP32 LEDC
+## Backend A（現行）— ESP32-S3 LEDC
 
-- High-speed、共用 timer 0、50 Hz、14-bit（見 `ServoPwmPins`；**MCU 組 v0.1 草案，pending Anatoly review**）。
-- Host／CI：stub，`init` 在 `configure` 後成功，不碰 GPIO。
-- 禁止 low-speed 通道與 timer 1–3。
+- **Low-speed 模式**：ESP32-S3 的 LEDC 只有 low-speed 模式（`docs/hardware/PINMAP.md` §2），`PwmOut.cpp` 的 timer、channel、`ledc_set_duty`／`ledc_update_duty` 全部用 `LEDC_LOW_SPEED_MODE`，程式裡不再有 high-speed 的設定或說法。
+- 共用 timer 0、50 Hz、14-bit（見 `ServoPwmPins`）。50 Hz × 2^14 ≈ 0.82 MHz，遠低於 LEDC 時脈，14-bit 在 50 Hz 下可用。
+- 腳位依 PINMAP：尾翼 SG90 ×4 = GPIO4–7（LEDC ch 0–3）；分離 MG92B 左／右 = GPIO15／16（LEDC ch 4／5）。
+- Host／CI：stub，`init` 在 `configure` 後成功，不碰 GPIO。ESP32-S3 實機編譯尚未驗證。
 
 ## Backend B（設計保留，**程式尚未實作**）— 泛用後備
 

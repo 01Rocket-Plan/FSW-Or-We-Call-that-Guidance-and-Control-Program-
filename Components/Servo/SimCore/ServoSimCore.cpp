@@ -18,8 +18,8 @@ void ServoSimCore::tick() {
     case DrvState::INIT: enter(DrvState::SELFTEST); break;
     case DrvState::SELFTEST: {
       const bool idOk =
-          (m_p.model == ServoModel::SG90 && m_p.role == ServoRole::TAIL && m_p.channel_count == 4) ||
-          (m_p.model == ServoModel::SG90 && m_p.role == ServoRole::GIMBAL && m_p.channel_count == 2);
+          (m_p.model == ServoModel::SG90 && m_p.role == ServoRole::TAIL && m_p.channel_count == 4);
+      // 上級雲台已取消（PINMAP §1）：GIMBAL 不再是允許的組合
       if (!idOk) {
         enter(DrvState::FAULT);
         m_sink.evModelRoleMismatch(m_p.model, m_p.role, m_p.channel_count);
@@ -108,7 +108,7 @@ void SepSimCore::tick() {
       break;
     }
     case DrvState::SELFTEST: {
-      if (!(m_p.model == ServoModel::MG996R && m_p.role == ServoRole::SEP)) {
+      if (!(m_p.model == ServoModel::MG92B && m_p.role == ServoRole::SEP)) {
         m_sink.evModelRoleMismatch(m_p.model, m_p.role);
         enter(DrvState::FAULT, FaultReason::MODEL_ROLE_MISMATCH);
         break;

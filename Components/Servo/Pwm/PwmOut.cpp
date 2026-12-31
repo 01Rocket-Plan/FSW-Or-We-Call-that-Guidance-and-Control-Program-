@@ -101,8 +101,8 @@ bool PwmOut::startBackend() {
     }
   }
 
-  // Backend A — ESP32 LEDC HS + shared timer0（ServoPwmPins）
-  const ledc_mode_t speed = static_cast<ledc_mode_t>(ServoPwmPins::kLedcSpeedMode);
+  // Backend A — ESP32-S3 LEDC: only low-speed mode exists (PINMAP §2); shared timer 0
+  const ledc_mode_t speed = LEDC_LOW_SPEED_MODE;
   ledc_timer_config_t tcfg = {};
   tcfg.speed_mode = speed;
   tcfg.duty_resolution = static_cast<ledc_timer_bit_t>(ServoPwmPins::kResBits);
@@ -138,7 +138,7 @@ void PwmOut::setPulse_us(U8 ch, U16 us) {
   m_lastUs[ch] = us;
   const U32 duty = pulseToDuty(us);
   const ledc_channel_t hw = static_cast<ledc_channel_t>(m_ch[ch].hwCh);
-  const ledc_mode_t speed = static_cast<ledc_mode_t>(ServoPwmPins::kLedcSpeedMode);
+  const ledc_mode_t speed = LEDC_LOW_SPEED_MODE;
   (void)ledc_set_duty(speed, hw, duty);
   (void)ledc_update_duty(speed, hw);
 }
@@ -153,7 +153,7 @@ void PwmOut::disable(U8 ch) {
     return;
   }
   const ledc_channel_t hw = static_cast<ledc_channel_t>(m_ch[ch].hwCh);
-  const ledc_mode_t speed = static_cast<ledc_mode_t>(ServoPwmPins::kLedcSpeedMode);
+  const ledc_mode_t speed = LEDC_LOW_SPEED_MODE;
   (void)ledc_set_duty(speed, hw, 0);
   (void)ledc_update_duty(speed, hw);
 }
