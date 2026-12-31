@@ -170,11 +170,11 @@ module DsMcu {
     connections Umbilical {
       # 飛行模式 → UmbilicalLink（modeOut[3] 預留給 MCU/us-nogo-ignition-interlock 的 dsBreakwire.modeIn）
       flightMode.modeOut[4] -> umbilicalLink.modeIn
-      # 架狀態（只供參考，未接 UART 時 linkOk=false）→ FlightMode（FM-03）
-      umbilicalLink.padStatusOut -> flightMode.padStatusIn
+      # TODO: umbilicalLink.padStatusOut -> flightMode.padStatusIn
+      #   接進 FlightMode 輸入，另開 PR，須 Edward 明確同意並本人合併
 
       # TODO(無線組 / MCU/us-nogo-ignition-interlock 合併後補接)：
-      #   dsBreakwire.usGoOut -> umbilicalLink.usGoIn（上級斷線點火互鎖；須等 MCU PR 合併後補 usGoIn_handler 並單行接上）
+      #   dsBreakwire.usGoOut -> umbilicalLink.usGoIn（上級斷線點火互鎖；須等 MCU PR 合併後補 usGoIn_handler 並單行接上，同時把 UmbilicalLinkParams 的 requireUsInterlock 設成 true）
       # 待接：
       #   umbilicalLink.uartOut／uartIn ↔ DsMcu UART2（GPIO47／48，PINMAP 標為預留 TBD、延後處理）
       #   BIT 彙整來源 → umbilicalLink.bitIn（目前未接，m_haveBit=false → computeReady() 恆為 false，fail-safe）

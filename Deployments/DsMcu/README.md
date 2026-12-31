@@ -80,7 +80,8 @@ Estimator 墊上對準完成 tilt_rad=0.000000       ← 約開機後 0.6 s（0.
 | `imuDriver(Sim) → estimator.imuIn`（取代 silImuFeed） | `EnvSensingBus.fpp` 沒進 CMake（issue） |
 | `powerMonitor／UvState → actuatorMgr.uvIn、flightMode.uvIn` | PowerMonitor 指令 handler 簽名不合 v4.4.1（issue） |
 | `flightMode.modeOut[3]`／`modeOut[5]` | `modeOut[2]` 已接 `uplinkAuth`、`modeOut[4]` 已接 `umbilicalLink`；`modeOut[3]` 預留給 `MCU/us-nogo-ignition-interlock` 的 `dsBreakwire.modeIn`；`modeOut[5]` 待接 `sdLogger` |
-| `dsBreakwire.usGoOut → umbilicalLink.usGoIn` | 待 `MCU/us-nogo-ignition-interlock` 合併後補 `usGoIn_handler` 並單行接上 |
+| `dsBreakwire.usGoOut → umbilicalLink.usGoIn` | 待 `MCU/us-nogo-ignition-interlock` 合併後補 `usGoIn_handler` 並單行接上。等 MCU 聯鎖 PR 合併、`usGoIn` 接上時，外殼要把 `UmbilicalLinkParams` 的 `requireUsInterlock` 設成 `true`（MCU 組正在加這個開關，預設 `false`） |
+| `umbilicalLink.padStatusOut → flightMode.padStatusIn` | 只留註解 TODO；接進 FlightMode 輸入，另開 PR，須 Edward 明確同意並本人合併。目前 `flightMode.padStatusIn` 未接，維持原本的預設值 |
 | `umbilicalLink.uartOut／uartIn`、`umbilicalLink.bitIn` | 臍帶 UART2（GPIO47／48）依 PINMAP 預留延後處理；BIT 彙整來源尚未接線（`computeReady()` 恆為 `false`，fail-safe） |
 | tlmSend 頻道輸入（tlmIn）、`comQueue.comIn[0]` ← P0 事件來源 | tlmSend 還沒有 tlmIn 埠；P0 事件來源（flightMode／uplinkAuth…）還沒有輸出埠 |
 | 上行：`rfDriverSim.dataOut → deframer → uplinkAuth` | deframer 還沒有、UplinkAuth 外殼還沒寫 |
