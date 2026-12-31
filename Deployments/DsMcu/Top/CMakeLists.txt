@@ -53,3 +53,6 @@ register_fprime_module(
         Components_Wireless_UplinkAuth
         Components_Wireless_UmbilicalLink
 )
+
+# M1：ESP32-S3 腳位表編譯期選 DsMcu（Components/MCU/Platform/Esp32S3Pins.hpp 的 Board 別名）
+target_compile_definitions(${FPRIME_CURRENT_MODULE} PUBLIC MCU_ESP32S3_STAGE_DS=1)
