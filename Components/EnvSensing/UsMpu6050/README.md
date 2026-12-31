@@ -35,7 +35,7 @@
 - 注意：如果真實晶片靜置時整塊 14 bytes（含溫度）連續 51 筆都完全相同，仍會被判成 STUCK。這是刻意保留的，因為完全凍結本來就是要抓的情況。
 
 ### 真的斷線或卡死怎麼抓、多快
-- 斷線或 I2C 讀取失敗：資料讀取失敗累計 5 次進入 `FAULT_BUS`，100 Hz 下約 0.05 s。這和原本相同。
+- 斷線或 I2C 讀取失敗：資料讀取失敗累計 5 次進入 `FAULT_BUS`；連續失敗時，100 Hz 下約 0.05 s。計數之後改為會清除，見下方「匯流排錯誤計數修正」。
 - 輸出完全凍結但晶片還回應：整塊原始資料連續相同，約 0.51 s 進入 `FAULT_STUCK`。
 - 資料凍結而且 WHO_AM_I 讀回錯誤：約 0.53 s 進入 `FAULT_WHOAMI`（host 測試實測 53 拍）。
 
@@ -80,3 +80,47 @@
 - 沒有上真實 MPU6050 測試。真實晶片靜置時的 LSB 雜訊大小沒有實測。
 - 上級架上自檢和點火阻擋的整合行為沒有在這裡測。之後的點火聯鎖（上級架上自檢經兩級之間的斷線把禁止發射送到下級、撤掉準備好訊號）會依賴這個修正：如果靜置誤判還在，每次發射都會被擋下。
 - `Deployments/UsMcu/README.md` 原本寫 SIL 靜置約 0.5 s 後會進 `FAULT_STUCK`，已由首席工程師在同一個 PR 的另一個 commit 改成符合新行為。
+
+## 匯流排錯誤計數修正（2027-01-01）
+
+### 舊行為
+- `busErrCount` 從開機起只會增加，不會清除。時間拉長後（例如在架上開機數小時），只要零零散散發生 5 次 I2C 讀取失敗，就會進入 `FAULT_BUS`，而且不會恢復。從 `FAULT_STUCK` 恢復也不會清除舊的計數。
+
+### 新規則
+- 連續 **100 次**匯流排讀取成功後，`busErrCount` 歸零。UsMcu 以 100 Hz 執行（每拍 10 ms），100 次約為 **1 秒**。
+- 99 次成功讀取還不會清除，第 100 次才清除。中間只要有任何一次匯流排讀取或寫入失敗，「連續成功」就從 0 重新算。
+- 適用於所有讀取：READY、`FAULT_STUCK` 恢復期間、SELFTEST、INIT，以及確認用的 WHO_AM_I 讀取。INIT 的成功寫入不算進這 100 次。
+- 從 `FAULT_STUCK` 恢復時，不會立刻清除 `busErrCount`，仍照同一條 100 次的規則清除。
+- 如果兩次失敗之間都少於 100 次成功讀取，失敗會繼續累積，累積到 `busErrThreshold`（預設 5）次就進入 `FAULT_BUS`。
+- 100 寫在 `mpu6050_core.c`，常數名稱是 `MPU_BUS_ERR_RESET_N`，不是 FPP 參數。
+- 遙測 `busErrCount` 名稱不變，但它送出的值現在會跟著歸零，所以不再代表開機以來的總失敗次數。
+- WHO_AM_I：READY 和 `FAULT_STUCK` 期間，原本讀到正確的 `0x68` 就會把 `whoamiFails` 歸零。初始化（INIT）原本沒有清除，這次補上：INIT 讀到正確的 `0x68` 也會歸零。
+
+### 仍然不會恢復的故障
+- `busErrCount` 為 0 時，連續 5 次匯流排失敗會在第 5 次進入 `FAULT_BUS`（reason=2），約 0.05 s。如果之前已有未清除的計數，會更早進入。
+- 進入 `FAULT_BUS` 後，驅動不再讀取，也不會清除計數，之後通訊恢復也不會回到 READY。
+- `FAULT_WHOAMI`（WHO_AM_I 不符累計 3 次）、`FAULT_SELFTEST` 也維持不恢復。只有 `FAULT_STUCK` 可以依上面的條件恢復。
+- 埠、遙測名稱、事件、參數、ID、故障原因代碼都不變。
+
+### 變更檔案
+| 檔案 | 變更 |
+|---|---|
+| `mpu6050_core.c` | 連續 100 次成功讀取後清除 `busErrCount`；INIT 讀到正確 WHO_AM_I 時清除 `whoamiFails` |
+| `test/Mpu6050StuckHostTest.cpp` | 新增匯流排錯誤清除與 WHO_AM_I 清除測試 |
+| `README.md` | 本節 |
+
+### 測試結果
+- `bash Components/EnvSensing/run_host_tests.sh`：4 支主機測試程式通過，0 支失敗。
+- `bash Components/EnvSensing/host_test/run_all.sh`：fpp-check OK，`ALL_HOST_TESTS_PASSED`。
+- `Mpu6050StuckHostTest`：161 項檢查全部通過，0 項失敗。把同一份測試接到修改前的 `mpu6050_core.c` 執行，有 63 項失敗。新增測試涵蓋：
+  - READY 時 10 次分散的失敗，每次之後有 101 次成功讀取：維持 READY。
+  - 99 次成功讀取時計數仍在，第 100 次歸零。
+  - 清除後連續失敗 5 次：進入 `FAULT_BUS`，之後 1000 拍成功也不恢復。
+  - STUCK 前先有 4 次失敗，在 STUCK 期間清除；STUCK 期間另外 10 次分散的失敗也會清除；恢復後再有 4 次失敗，不會相加成 `FAULT_BUS`。
+  - 很快從 STUCK 恢復時，舊計數暫時保留，之後滿 100 次成功讀取才清除。
+  - READY 和 STUCK 期間，失敗之間只隔 99 次成功讀取：第 5 次失敗進入 `FAULT_BUS`，不恢復。
+  - STUCK 期間清除後再連續失敗 5 次：進入 `FAULT_BUS`，不恢復。
+  - WHO_AM_I 讀取失敗會計入，且會重新計算連續成功次數；SELFTEST 期間也會清除。
+  - INIT、READY、STUCK 恢復時，讀到正確的 WHO_AM_I 會清除之前的不符計數。
+- 全 repo `fprime_verify.sh --run 4`（F´ v4.4.1）：266 個 target，0 warning。UsMcu SIL 跑 4 s，`UsMpu6050Sim READY`，沒有出現 MPU 故障。
+- 沒有在真實 MPU6050 上注入 I2C 錯誤，也沒有做長時間實機測試。`--ut` 沒有跑。

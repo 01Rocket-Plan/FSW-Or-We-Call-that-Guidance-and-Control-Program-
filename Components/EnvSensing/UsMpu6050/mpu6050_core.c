@@ -28,6 +28,8 @@ static const float G0_MPS2 = 9.80665f;
 /* FAULT_STUCK 後，連續這麼多筆「與上一筆不同」的原始區塊，且 WHO_AM_I 讀回正確，才恢復 READY。
  * 100 Hz 下 10 筆 ≈ 0.1 s。 */
 #define MPU_STUCK_RECOVER_N 10u
+/* 連續這麼多次匯流排讀取成功後，busErrCount 歸零。100 Hz 下 100 次 ≈ 1 s。 */
+#define MPU_BUS_ERR_RESET_N 100u
 
 struct Mpu6050Core {
   ImuBusOps bus;
@@ -39,6 +41,7 @@ struct Mpu6050Core {
   uint32_t selftestCount;
   uint32_t whoamiFails;
   uint32_t busErrCount;
+  uint32_t busOkRun;
   uint32_t stuckCount;
   uint32_t stuckRun;
   uint32_t seq;
@@ -69,6 +72,7 @@ void mpu_core_reset(Mpu6050Core* c) {
   c->state = IMU_DRV_OFF; c->initStep = 0; c->waitTicks = 0; c->selftestCount = 0;
   c->whoamiFails = 0; c->stuckRun = 0; c->faultReason = IMU_FAULT_NONE; c->haveLast = 0;
   c->recoverRun = 0; memset(c->lastRaw, 0, sizeof(c->lastRaw));
+  c->busOkRun = 0;
 }
 ImuDrvState mpu_core_state(const Mpu6050Core* c) { return c->state; }
 ImuFaultReason mpu_core_fault(const Mpu6050Core* c) { return c->faultReason; }
@@ -76,16 +80,23 @@ uint32_t mpu_core_seq(const Mpu6050Core* c) { return c->seq; }
 uint32_t mpu_core_bus_err(const Mpu6050Core* c) { return c->busErrCount; }
 uint32_t mpu_core_stuck(const Mpu6050Core* c) { return c->stuckCount; }
 
+static void note_bus_read_ok(Mpu6050Core* c) {
+  if (c->busOkRun < MPU_BUS_ERR_RESET_N) c->busOkRun++;
+  if (c->busOkRun >= MPU_BUS_ERR_RESET_N) c->busErrCount = 0;
+}
 static int write_u8(Mpu6050Core* c, uint8_t reg, uint8_t val) {
   return c->bus.writeReg(c->bus.ctx, c->params.i2cAddr, reg, &val, 1);
 }
 static int read_u8(Mpu6050Core* c, uint8_t reg, uint8_t* val) {
-  return c->bus.readReg(c->bus.ctx, c->params.i2cAddr, reg, val, 1);
+  if (!c->bus.readReg(c->bus.ctx, c->params.i2cAddr, reg, val, 1)) return 0;
+  note_bus_read_ok(c);
+  return 1;
 }
 /* 讀 0x3B 起 14 bytes 原始區塊；raw（可為 NULL）回傳整塊原始 bytes，供 stuck 比對。 */
 static int read_raw_block(Mpu6050Core* c, int16_t accel[3], int16_t gyro[3], uint8_t raw[MPU_RAW_BLOCK_LEN]) {
   uint8_t buf[MPU_RAW_BLOCK_LEN]; int i;
   if (!c->bus.readReg(c->bus.ctx, c->params.i2cAddr, (uint8_t)MPU_ACCEL_XOUT_H, buf, MPU_RAW_BLOCK_LEN)) return 0;
+  note_bus_read_ok(c);
   if (raw) memcpy(raw, buf, MPU_RAW_BLOCK_LEN);
   for (i = 0; i < 3; ++i) {
     accel[i] = (int16_t)((buf[2*i] << 8) | buf[2*i+1]);
@@ -109,6 +120,7 @@ static void enter_fault(Mpu6050Core* c, ImuFaultReason r) {
 }
 static void note_bus_fail(Mpu6050Core* c) {
   c->busErrCount++;
+  c->busOkRun = 0;
   if (c->busErrCount >= c->params.busErrThreshold) enter_fault(c, IMU_FAULT_BUS);
 }
 /* 匯流排層確認：讀 WHO_AM_I。回傳 1＝讀到且正確；0＝讀取失敗（已計入 busErr）；-1＝值不符（已計入 whoamiFails）。
@@ -146,6 +158,7 @@ static int step_init(Mpu6050Core* c) {
         if (c->whoamiFails >= c->params.whoamiFailThreshold) enter_fault(c, IMU_FAULT_WHOAMI);
         return 0;
       }
+      c->whoamiFails = 0;
       c->initStep = 3; return 1;
     case 3:
       if (!write_u8(c, (uint8_t)MPU_PWR_MGMT_1, (uint8_t)MPU_PWR1_WAKE_PLL)) { note_bus_fail(c); return 0; }

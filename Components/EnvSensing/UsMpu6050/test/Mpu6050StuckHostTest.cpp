@@ -23,6 +23,7 @@ struct FakeBus {
   bool tempDrift = false;   // 只有溫度每拍變 1 LSB
   bool busFail = false;     // 所有讀寫失敗
   bool whoamiBad = false;   // WHO_AM_I 回錯值
+  bool whoamiBusFail = false; // 只有 WHO_AM_I 讀取失敗
   uint32_t n = 0;
   int whoamiReads = 0;
 };
@@ -40,6 +41,7 @@ static bool fr(void* ctx, uint8_t, uint8_t reg, uint8_t* d, uint8_t len) {
   std::memset(d, 0, len);
   if (reg == 0x75 && len >= 1) {
     b->whoamiReads++;
+    if (b->whoamiBusFail) return false;
     d[0] = b->whoamiBad ? 0x00 : 0x68;
     return true;
   }
@@ -280,12 +282,270 @@ static void test5_recovery() {
   }
 }
 
+static void failTicks(Mpu6050Core* c, FakeBus& b, double& t, int ticks) {
+  b.busFail = true;
+  run(c, t, ticks);
+  b.busFail = false;
+}
+
+static bool isBusFault(Mpu6050Core* c) {
+  return mpu_core_state(c) == IMU_DRV_FAULT && mpu_core_fault(c) == IMU_FAULT_BUS;
+}
+
+// (6) 匯流排錯誤計數：連續 100 次成功讀取後歸零
+static void test6_busErrReset() {
+  std::printf("(6) bus error count reset\n");
+
+  // (a) READY：10 次分散的失敗，中間隔 101 次成功讀取 → 不進 FAULT_BUS
+  {
+    FakeBus b; b.frozen = false; b.flickerAxis = 0;
+    double t = 0;
+    Mpu6050Core* c = makeReady(ops(&b), t);
+    for (int i = 0; i < 10; ++i) {
+      failTicks(c, b, t, 1);
+      CHECK(mpu_core_bus_err(c) == 1);
+      run(c, t, 101);
+      CHECK(mpu_core_bus_err(c) == 0);
+    }
+    CHECK(mpu_core_state(c) == IMU_DRV_READY);
+    mpu_core_destroy(c);
+  }
+
+  // 邊界：99 次成功讀取還不清零，第 100 次清零
+  {
+    FakeBus b; b.frozen = false; b.flickerAxis = 0;
+    double t = 0;
+    Mpu6050Core* c = makeReady(ops(&b), t);
+    failTicks(c, b, t, 1);
+    run(c, t, 99);
+    CHECK(mpu_core_bus_err(c) == 1);
+    run(c, t, 1);
+    CHECK(mpu_core_bus_err(c) == 0);
+    mpu_core_destroy(c);
+  }
+
+  // (b) 清除後再連續失敗 5 次 → FAULT_BUS，之後不恢復
+  {
+    FakeBus b; b.frozen = false; b.flickerAxis = 0;
+    double t = 0;
+    Mpu6050Core* c = makeReady(ops(&b), t);
+    failTicks(c, b, t, 2);
+    run(c, t, 100);
+    CHECK(mpu_core_bus_err(c) == 0);
+    failTicks(c, b, t, 4);
+    CHECK(mpu_core_state(c) == IMU_DRV_READY);
+    failTicks(c, b, t, 1);
+    CHECK(isBusFault(c));
+    run(c, t, 1000);
+    CHECK(isBusFault(c));
+    CHECK(mpu_core_bus_err(c) == 5);
+    mpu_core_destroy(c);
+  }
+
+  // (c) STUCK 前的失敗，在 STUCK 期間清零；恢復後的新失敗不和舊計數相加
+  {
+    FakeBus b; b.frozen = false; b.flickerAxis = 3;
+    double t = 0;
+    Mpu6050Core* c = makeReady(ops(&b), t);
+    failTicks(c, b, t, 4);
+    CHECK(mpu_core_bus_err(c) == 4);
+    b.frozen = true;
+    ticksToFault(c, t, 1000);
+    CHECK(mpu_core_state(c) == IMU_DRV_FAULT && mpu_core_fault(c) == IMU_FAULT_STUCK);
+    // STUCK 期間也適用同一條規則
+    CHECK(mpu_core_bus_err(c) == 4);
+    run(c, t, 100);
+    CHECK(mpu_core_bus_err(c) == 0);
+    for (int i = 0; i < 10; ++i) {
+      failTicks(c, b, t, 1);
+      CHECK(mpu_core_bus_err(c) == 1);
+      run(c, t, 101);
+      CHECK(mpu_core_bus_err(c) == 0);
+    }
+    CHECK(mpu_core_state(c) == IMU_DRV_FAULT && mpu_core_fault(c) == IMU_FAULT_STUCK);
+    b.frozen = false;
+    run(c, t, 12);
+    CHECK(mpu_core_state(c) == IMU_DRV_READY);
+    failTicks(c, b, t, 4);
+    CHECK(mpu_core_state(c) == IMU_DRV_READY);
+    CHECK(mpu_core_bus_err(c) == 4);
+    run(c, t, 100);
+    failTicks(c, b, t, 4);
+    CHECK(mpu_core_state(c) == IMU_DRV_READY);
+    CHECK(mpu_core_bus_err(c) == 4);
+    run(c, t, 100);
+    CHECK(mpu_core_bus_err(c) == 0);
+    mpu_core_destroy(c);
+  }
+
+  // (c) 很快從 STUCK 恢復：恢復本身不清零，回到 READY 後累積滿 100 次才清零
+  {
+    FakeBus b; b.frozen = false; b.flickerAxis = 3;
+    double t = 0;
+    Mpu6050Core* c = makeReady(ops(&b), t);
+    failTicks(c, b, t, 4);
+    b.frozen = true;
+    ticksToFault(c, t, 1000);
+    CHECK(mpu_core_fault(c) == IMU_FAULT_STUCK);
+    b.frozen = false;
+    run(c, t, 10);
+    CHECK(mpu_core_state(c) == IMU_DRV_READY);
+    CHECK(mpu_core_bus_err(c) == 4);
+    run(c, t, 100);
+    CHECK(mpu_core_bus_err(c) == 0);
+    failTicks(c, b, t, 4);
+    CHECK(mpu_core_state(c) == IMU_DRV_READY);
+    CHECK(mpu_core_bus_err(c) == 4);
+    mpu_core_destroy(c);
+  }
+
+  // 間隔少於 100 次成功讀取（99 次）：仍會累積，第 5 次進 FAULT_BUS
+  {
+    FakeBus b; b.frozen = false; b.flickerAxis = 0;
+    double t = 0;
+    Mpu6050Core* c = makeReady(ops(&b), t);
+    for (int i = 1; i <= 5; ++i) {
+      failTicks(c, b, t, 1);
+      CHECK(mpu_core_bus_err(c) == static_cast<uint32_t>(i));
+      if (i < 5) {
+        CHECK(mpu_core_state(c) == IMU_DRV_READY);
+        run(c, t, 99);
+      }
+    }
+    CHECK(isBusFault(c));
+    run(c, t, 500);
+    CHECK(isBusFault(c));
+    mpu_core_destroy(c);
+  }
+
+  // STUCK 期間：間隔 99 次仍累積；連續 5 次也進 FAULT_BUS
+  {
+    FakeBus b;
+    double t = 0;
+    Mpu6050Core* c = makeReady(ops(&b), t);
+    ticksToFault(c, t, 1000);
+    CHECK(mpu_core_fault(c) == IMU_FAULT_STUCK);
+    for (int i = 1; i <= 5; ++i) {
+      failTicks(c, b, t, 1);
+      if (i < 5) {
+        CHECK(mpu_core_fault(c) == IMU_FAULT_STUCK);
+        run(c, t, 99);
+      }
+    }
+    CHECK(isBusFault(c));
+    b.frozen = false; b.flickerAxis = 0;
+    run(c, t, 500);
+    CHECK(isBusFault(c));
+    mpu_core_destroy(c);
+  }
+  {
+    FakeBus b;
+    double t = 0;
+    Mpu6050Core* c = makeReady(ops(&b), t);
+    ticksToFault(c, t, 1000);
+    failTicks(c, b, t, 4);
+    run(c, t, 100);
+    CHECK(mpu_core_bus_err(c) == 0);
+    failTicks(c, b, t, 4);
+    CHECK(mpu_core_fault(c) == IMU_FAULT_STUCK);
+    failTicks(c, b, t, 1);
+    CHECK(isBusFault(c));
+    run(c, t, 500);
+    CHECK(isBusFault(c));
+    mpu_core_destroy(c);
+  }
+
+  // WHO_AM_I 讀取失敗也會打斷連續成功計數
+  {
+    FakeBus b;
+    double t = 0;
+    Mpu6050Core* c = makeReady(ops(&b), t);
+    run(c, t, 50);
+    b.whoamiBusFail = true;
+    run(c, t, 1);
+    CHECK(mpu_core_bus_err(c) == 1);
+    b.whoamiBusFail = false;
+    // 下一拍：資料讀取成功 + WHO_AM_I 成功 → STUCK
+    run(c, t, 1);
+    CHECK(mpu_core_fault(c) == IMU_FAULT_STUCK);
+    run(c, t, 97);
+    CHECK(mpu_core_bus_err(c) == 1);
+    run(c, t, 1);
+    CHECK(mpu_core_bus_err(c) == 0);
+    mpu_core_destroy(c);
+  }
+
+  // SELFTEST：自測設成較長，確認自測期間也會清零
+  {
+    FakeBus b; b.frozen = false; b.flickerAxis = 0;
+    double t = 0;
+    Mpu6050Core* c = mpu_core_create(ops(&b));
+    MpuParams p = mpu_params_default();
+    p.selftestSamples = 1000;
+    mpu_core_set_params(c, &p);
+    mpu_core_reset(c);
+    for (int i = 0; i < 200 && mpu_core_state(c) != IMU_DRV_SELFTEST; ++i) run(c, t, 1);
+    CHECK(mpu_core_state(c) == IMU_DRV_SELFTEST);
+    failTicks(c, b, t, 4);
+    CHECK(mpu_core_bus_err(c) == 4);
+    run(c, t, 100);
+    CHECK(mpu_core_state(c) == IMU_DRV_SELFTEST);
+    CHECK(mpu_core_bus_err(c) == 0);
+    mpu_core_destroy(c);
+  }
+}
+
+// (7) 初始化時讀到正確的 WHO_AM_I，之前的 WHO_AM_I 不符不再帶到執行期間
+static void test7_whoamiReset() {
+  std::printf("(7) WHO_AM_I count reset\n");
+  FakeBus b; b.frozen = false; b.flickerAxis = 0;
+  double t = 0;
+  Mpu6050Core* c = mpu_core_create(ops(&b));
+  mpu_core_reset(c);
+  for (int i = 0; i < 200 && b.whoamiReads == 0; ++i) {
+    b.whoamiBad = true;
+    run(c, t, 1);
+  }
+  CHECK(b.whoamiReads == 1);
+  run(c, t, 1);  // 第 2 次不符
+  CHECK(b.whoamiReads == 2);
+  CHECK(mpu_core_state(c) == IMU_DRV_INIT);
+  b.whoamiBad = false;
+  for (int i = 0; i < 200 && mpu_core_state(c) != IMU_DRV_READY; ++i) run(c, t, 1);
+  CHECK(mpu_core_state(c) == IMU_DRV_READY);
+
+  // 執行期間 2 次不符，接著讀到正確值 → 歸零
+  b.frozen = true;
+  run(c, t, 1);
+  // 先走到第 50 次重複的前一拍
+  b.whoamiBad = true;
+  int start = b.whoamiReads;
+  for (int i = 0; i < 100 && b.whoamiReads < start + 2; ++i) run(c, t, 1);
+  CHECK(b.whoamiReads == start + 2);
+  CHECK(mpu_core_state(c) == IMU_DRV_READY);
+  b.whoamiBad = false;
+  run(c, t, 1);
+  CHECK(mpu_core_state(c) == IMU_DRV_FAULT && mpu_core_fault(c) == IMU_FAULT_STUCK);
+
+  // 恢復時：2 次不符後，正確的 WHO_AM_I → READY
+  b.frozen = false;
+  b.whoamiBad = true;
+  run(c, t, 20);
+  CHECK(mpu_core_state(c) == IMU_DRV_FAULT && mpu_core_fault(c) == IMU_FAULT_STUCK);
+  b.whoamiBad = false;
+  run(c, t, 10);
+  CHECK(mpu_core_state(c) == IMU_DRV_READY);
+  mpu_core_destroy(c);
+}
+
 int main() {
   test1_restWithNoise();
   test2_tinyNoise();
   test3_frozen();
   test4_busAndWhoami();
   test5_recovery();
+  test6_busErrReset();
+  test7_whoamiReset();
   if (g_fail) { std::printf("Mpu6050StuckHostTest FAILED (%d/%d)\n", g_fail, g_checks); return 1; }
   std::printf("Mpu6050StuckHostTest OK (%d checks)\n", g_checks);
   return 0;
