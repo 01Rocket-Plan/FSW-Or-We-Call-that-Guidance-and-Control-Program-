@@ -36,7 +36,7 @@
 | `Components/Servo/Pwm/ServoPwmPins.hpp` | 下級尾翼 `TAIL_GPIO`、分離 `SEP_GPIO` 的順序與數值、GPIO 是否可用；若有上級開傘 `CHUTE_GPIO`，也核對它 |
 | `Components/Camera/DsCam/Esp32Cam.fpp` | `I2C_PIN_SDA`、`I2C_PIN_SCL` 是否還是 255／0xFF 佔位值、是否為存在的 GPIO、兩者是否相同 |
 | `Components/Camera/DsCam/ICamLink.hpp`（存在時） | 相機側預設腳位是否為佔位值、是否和 `Esp32Cam.fpp` 一致；飛控側 `kFcPinSda`／`kFcPinScl`（存在時）是否和兩級平台 I2C 一致 |
-| `Components/Recorder/SdLogger/SdLogger.fpp`（存在且有腳位常數時） | `SdDsMosi`、`SdDsSck`、`SdDsMiso`、`SdDsCs`、`SdUsCs`，以及選用的 `SdUsMosi`、`SdUsSck`、`SdUsMiso`。目前此檔沒有腳位常數，就不核對；一旦有其中一個，前五個都必須存在 |
+| `Components/Recorder/SdLogger/SdLogger.fpp`（存在且有腳位常數時） | `SdDsMosi`、`SdDsSck`、`SdDsMiso`、`SdDsCs`、`SdUsCs`，以及選用的 `SdUsMosi`、`SdUsSck`、`SdUsMiso`。目前此檔沒有腳位常數，就不核對；一旦有其中一個，前五個都必須存在。同時支援紀錄組的 `SdSpiDsMosiGpio`／`SdSpiDsSckGpio`／`SdSpiDsMisoGpio`／`SdSpiDsCsGpio` 及對應的 `SdSpiUs…Gpio`，出現任一個時八個都必須存在並逐一核對；`Components/Recorder/SdLogger/SdSpiPins.hpp`（存在時）確認兩組腳位引用這些常數 |
 | `Components/EnvSensing/Bus/EnvSensingPins.hpp`（存在時，見 PR #94） | 兩級 I2C 控制器編號與 SDA／SCL、上級 DHT22 |
 | `Components/Gnss/GnssDriver/GnssPins.hpp`（存在時，見 PR #98） | 兩級 GNSS 的 UART 控制器編號、TX、RX |
 

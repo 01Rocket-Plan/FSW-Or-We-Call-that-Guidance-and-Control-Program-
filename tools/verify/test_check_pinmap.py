@@ -216,6 +216,23 @@ class PinmapCheckerTests(unittest.TestCase):
         self.replace(cp.SD, "constant SdUsCs = 10\n", "")
         self.assertResult(1, "SdUsCs not found", strict=True)
 
+    def test_sd_logger_recorder_names(self):
+        self.write(cp.SD, "constant SdSpiHostDefault = SdSpiHost.SPI2\n"
+                   "constant SdSpiDsMosiGpio = 11\nconstant SdSpiDsSckGpio = 12\n"
+                   "constant SdSpiDsMisoGpio = 13\nconstant SdSpiDsCsGpio = 14\n"
+                   "constant SdSpiUsMosiGpio = 11\nconstant SdSpiUsSckGpio = 12\n"
+                   "constant SdSpiUsMisoGpio = 13\nconstant SdSpiUsCsGpio = 10\n")
+        self.write(cp.SD_HEADER, "namespace Components {\nnamespace SdSpiPins {\n\n//! 一級 MCU 的 SD SPI 接線\nstruct SdSpiPinSet {\n  SdSpiHost host;  //!< SPI 主機\n  U8 mosiGpio;     //!< MCU → SD CMD/MOSI\n  U8 sckGpio;      //!< SPI 時脈\n  U8 misoGpio;     //!< SD → MCU MISO\n  U8 csGpio;       //!< 晶片選擇\n};\n\nconst SdSpiPinSet kDsMcuSdSpi = {\n    SdSpiHostDefault, static_cast<U8>(SdSpiDsMosiGpio), static_cast<U8>(SdSpiDsSckGpio),\n    static_cast<U8>(SdSpiDsMisoGpio), static_cast<U8>(SdSpiDsCsGpio)};\n\nconst SdSpiPinSet kUsMcuSdSpi = {\n    SdSpiHostDefault, static_cast<U8>(SdSpiUsMosiGpio), static_cast<U8>(SdSpiUsSckGpio),\n    static_cast<U8>(SdSpiUsMisoGpio), static_cast<U8>(SdSpiUsCsGpio)};\n\n}  // namespace SdSpiPins\n}  // namespace Components\n\n#endif\n")
+        self.assertResult(0, strict=True)
+        self.replace(cp.SD, "SdSpiUsCsGpio = 10", "SdSpiUsCsGpio = 14")
+        self.assertResult(0, "SdSpiUsCsGpio=14")
+        self.assertResult(1, "SdSpiUsCsGpio=14", strict=True)
+        self.replace(cp.SD, "SdSpiUsCsGpio = 14", "SdSpiUsCsGpio = 10")
+        self.replace(cp.SD_HEADER, "static_cast<U8>(SdSpiUsCsGpio)", "static_cast<U8>(SdSpiDsCsGpio)")
+        self.assertResult(1, "kUsMcuSdSpi does not reference", strict=True)
+        self.replace(cp.SD, "constant SdSpiUsCsGpio = 10\n", "")
+        self.assertResult(1, "SdSpiUsCsGpio not found", strict=True)
+
     def test_other_group_headers(self):
         cases = [
             (cp.ENV, "US_DHT22_GPIO = 5", "US_DHT22_GPIO = 6", "US_DHT22_GPIO=6"),

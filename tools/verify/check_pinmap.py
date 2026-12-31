@@ -15,6 +15,7 @@ SSOT = "Components/MCU/Platform/Esp32S3Pins.hpp"
 PINMAP = "docs/hardware/PINMAP.md"
 SERVO = "Components/Servo/Pwm/ServoPwmPins.hpp"
 SD = "Components/Recorder/SdLogger/SdLogger.fpp"
+SD_HEADER = "Components/Recorder/SdLogger/SdSpiPins.hpp"
 CAM = "Components/Camera/DsCam/Esp32Cam.fpp"
 CAMLINK = "Components/Camera/DsCam/ICamLink.hpp"
 ENV = "Components/EnvSensing/Bus/EnvSensingPins.hpp"
@@ -658,6 +659,56 @@ def cross_check_component_headers(repo, parsed, c):
             except ValueError as e:
                 errors.append(f"[Component:SdLogger.fpp] {e}")
 
+    def sd_recorder():
+        # 紀錄組實際使用的常數名稱：SdSpiDsMosiGpio 等。
+        text = load(SD)
+        if text is None:
+            return
+        expected_header = {}
+        entries = []
+        for stage, prefix in (("DS", "SdSpiDs"), ("US", "SdSpiUs")):
+            for suffix, key in (("Mosi", "kSdMosi"), ("Sck", "kSdSck"),
+                                ("Miso", "kSdMiso"), ("Cs", "kSdCs")):
+                entries.append((prefix + suffix + "Gpio", stage, key))
+            expected_header[stage] = [prefix + suffix + "Gpio"
+                                      for suffix in ("Mosi", "Sck", "Miso", "Cs")]
+        present = [sym for sym, _, _ in entries
+                   if re.search(rf"\bconstant\s+{sym}\b", text)]
+        header_path = os.path.join(repo, SD_HEADER)
+        if present or os.path.exists(header_path):
+            for sym, stage, key in entries:
+                if sym not in present:
+                    errors.append(f"[Component:SdLogger.fpp] {sym} not found")
+                    continue
+                try:
+                    val = fpp_value(text, "constant", sym)
+                    if val is None:
+                        raise ValueError(f"cannot parse {sym}")
+                    ns = "Ds" if stage == "DS" else "Us"
+                    compare(SD, sym, val, parsed[stage]["scalars"][key], f"{ns}::{key}")
+                except ValueError as e:
+                    errors.append(f"[Component:SdLogger.fpp] {e}")
+        header = load(SD_HEADER)
+        if header is not None:
+            for stage, name in (("DS", "kDsMcuSdSpi"), ("US", "kUsMcuSdSpi")):
+                m = re.search(rf"\bSdSpiPinSet\s+{name}\s*=\s*\{{([^{{}}]*)\}}\s*;", header)
+                if not m:
+                    errors.append(f"[Component:SdSpiPins.hpp] {name} not found or unsupported")
+                    continue
+                items = split_items(m.group(1))
+                refs = re.findall(r"\bSdSpi(?:Ds|Us)(?:Mosi|Sck|Miso|Cs)Gpio\b",
+                                  ",".join(items[1:]))
+                valid_items = len(items) == 5 and items[0] == "SdSpiHostDefault"
+                if valid_items:
+                    for item, expected in zip(items[1:], expected_header[stage]):
+                        compact = re.sub(r"\s+", "", item)
+                        if compact not in (expected, f"static_cast<U8>({expected})"):
+                            valid_items = False
+                if not valid_items or refs != expected_header[stage]:
+                    errors.append(
+                        f"[Component:SdSpiPins.hpp] {name} does not reference the expected SdLogger.fpp constants"
+                    )
+
     def environment():
         text = load(ENV)
         if text is None:
@@ -718,14 +769,14 @@ def cross_check_component_headers(repo, parsed, c):
             except ValueError as e:
                 errors.append(f"[Component:GnssPins.hpp] {e}")
 
-    for rel, fn in ((SERVO, servo), (CAM, camera), (SD, sd), (ENV, environment), (GNSS, gnss)):
+    for rel, fn in ((SERVO, servo), (CAM, camera), (SD, sd), (SD, sd_recorder), (ENV, environment), (GNSS, gnss)):
         try:
             fn()
         except (OSError, UnicodeError, ValueError) as e:
             errors.append(f"[Component:{os.path.basename(rel)}] {e}")
 
     # A newly added *Pins.hpp must not silently escape the cross-check.
-    known = {SSOT, SERVO, ENV, GNSS}
+    known = {SSOT, SERVO, ENV, GNSS, SD_HEADER}
     for top in ("Components", "Deployments"):
         for root, dirs, files in os.walk(os.path.join(repo, top)):
             dirs[:] = sorted(d for d in dirs if d not in ("test", "tests", "host_test"))
