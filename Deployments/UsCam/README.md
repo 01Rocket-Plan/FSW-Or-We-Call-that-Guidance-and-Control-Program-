@@ -60,4 +60,11 @@ tools/verify/fprime_verify.sh --run 5 Components/Camera/CamTypes Components/Came
 - FAULT 自動重試（K＝5、R＝3）已從舊 OV7670 驅動移到共用驅動，US_CAM 預設開，所以上級和以前一樣會自動重試。見 `Components/Camera/DsCam/README.md`。
 
 ## 還沒定
+- 上級雲台已取消（PINMAP §1）。UsMcu 上的伺服是上級開傘 SG90（`ChuteServoDriver` 0x3200，GPIO4），不在這塊板子。
+- CamLink（UsMcu ↔ 相機板）指令鏈路、腳位：ESP32 平台 PR 的全箭腳位表。
 - CamLink（UsMcu ↔ 相機板）XIAO 側腳位與 I2C 位址：另一個工作（C2）。
+
+## WiFi 節點（預留，尚未接線）
+- 依 [docs/hardware/PINMAP.md](../../docs/hardware/PINMAP.md)，上級相機定案硬體是 **XIAO ESP32S3**；本部署已改用 XIAO ESP32S3 的共用驅動 `Esp32CamSim`（原 OV7670 SIL 已移除）。
+- WiFi 節點表（[Components/Wireless/WifiDriver/README.md](../../Components/Wireless/WifiDriver/README.md)）已預留 UsCam：靜態 IP `192.168.4.14`，地面 UDP 埠 `4214`，地面 AP `192.168.4.1`。
+- 本部署拓樸尚未加入 WiFi 驅動，也不會傳送 WiFi 資料；接線留待後續處理。上方影像連線不變。

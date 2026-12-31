@@ -114,14 +114,13 @@ static void tServoUv() {
   for (int i = 0; i < 100; i++) r.core.uvIn(UvState::UV_CRITICAL);  // 同一級重複送 → 不再記
   CHECK(r.sink.uv == 1);
 }
-static void tGimbalTwoCh() {
+static void tGimbalRemoved() {
+  // 上級雲台已取消（PINMAP §1，S2）：SG90 + GIMBAL 不再允許，即使 channel_count=2 也 FAULT
   g_cases++; SRig r(2);
   r.p.model = ServoModel::SG90; r.p.role = ServoRole::GIMBAL; r.core.configure(r.p);
   r.boot();
-  r.cmd(1, 1600, 1400, 900, 2500); r.run(1);
-  CHECK(r.sink.pwm[0] == 1600 && r.sink.pwm[1] == 1400);
-  CHECK(r.sink.pwm[2] == 0 && r.sink.pwm[3] == 0);  // [2]、[3] 不輸出
-  CHECK(r.sink.clampUsed.empty());                    // 也不夾限、不發事件
+  CHECK(r.core.drvState() == DrvState::FAULT && r.sink.lastFault == FaultReason::MODEL_ROLE_MISMATCH);
+  CHECK(r.sink.mismatch == 1 && r.sink.ready == 0);
 }
 
 // ---------------- SEP ----------------
@@ -153,76 +152,62 @@ struct PRig {
 };
 
 static void tSepHandshake() {
-  g_cases++; { PRig r; r.boot(); CHECK(r.core.drvState() == DrvState::READY); CHECK(r.sink.pwm[0] == 1000 && r.sink.pwm[2] == 1000 && r.sink.pwm[3] == 0); }  // 只有 3 顆
+  g_cases++; { PRig r; r.boot(); CHECK(r.core.drvState() == DrvState::READY); CHECK(r.sink.pwm[0] == 1500 && r.sink.pwm[1] == 1500 && r.sink.pwm[2] == 0 && r.sink.pwm[3] == 0); }  // 只有左右 2 顆，開機在 lock_us
   g_cases++; { PRig r; r.hw.failNow = true; r.boot(); CHECK(r.core.drvState() == DrvState::FAULT);
-    CHECK(r.sink.holdMask.size() == 1 && r.sink.holdMask[0] == 0x07); CHECK(r.sink.pwm[0] == 1000); }
+    CHECK(r.sink.holdMask.size() == 1 && r.sink.holdMask[0] == 0x03); CHECK(r.sink.pwm[0] == 1500); }
   g_cases++; { PRig r; r.nv.failGet = true; r.boot(); CHECK(r.core.drvState() == DrvState::FAULT && r.sink.lastFault == FaultReason::NV_READ_FAIL); }
 }
 static void tSepFireOnce() {
   g_cases++; PRig r; r.boot();
-  r.cmd(1, 0x05); r.run(1);  // SEP_1、SEP_3
-  CHECK(r.sink.fire.size() == 2 && r.sink.pwm[0] == 2000 && r.sink.pwm[2] == 2000 && r.sink.pwm[1] == 1000);
-  CHECK(r.nv.mask == 0x05 && r.core.firedMask() == 0x05 && r.core.lockedMask() == 0x02);
-  CHECK(r.core.activeMask() == 0x05);
-  r.run(25); CHECK(r.sink.pwm[0] == 2000 && r.core.activeMask() == 0);  // fire_hold_s 後仍停在 fire_us
-  r.run(100); CHECK(r.sink.pwm[0] == 2000 && r.sink.pwm[2] == 2000);
+  r.cmd(1, 0x01); r.run(1);  // 只放 SEP_L
+  CHECK(r.sink.fire.size() == 1 && r.sink.pwm[0] == 1542 && r.sink.pwm[1] == 1500);  // fire_us 預設 1542 = 1500 + 7.5°
+  CHECK(r.nv.mask == 0x01 && r.core.firedMask() == 0x01 && r.core.lockedMask() == 0x02);
+  CHECK(r.core.activeMask() == 0x01);
+  r.run(25); CHECK(r.sink.pwm[0] == 1542 && r.core.activeMask() == 0);  // fire_hold_s 後仍停在 fire_us
+  r.run(100); CHECK(r.sink.pwm[0] == 1542 && r.sink.pwm[1] == 1500);
   r.cmd(2, 0x01); r.run(1);
-  CHECK(r.sink.already.size() == 1 && r.sink.already[0] == 0 && r.sink.pwm[0] == 2000 && r.nv.sets == 2);
+  CHECK(r.sink.already.size() == 1 && r.sink.already[0] == 0 && r.sink.pwm[0] == 1542 && r.nv.sets == 1);
+  r.cmd(3, 0x02); r.run(1);  // 再放 SEP_R
+  CHECK(r.sink.fire.size() == 2 && r.sink.pwm[1] == 1542 && r.nv.mask == 0x03 && r.core.lockedMask() == 0x00);
 }
 static void tSepNvPersist() {  // 重開機後旗標仍在
   g_cases++; PRig r; r.nv.mask = 0x02; r.boot();
-  CHECK(r.core.firedMask() == 0x02 && r.sink.pwm[1] == 1000);  // 開機已釋放：輸出 lock_us，不重發 fire_us
+  CHECK(r.core.firedMask() == 0x02 && r.sink.pwm[1] == 1500);  // 開機已釋放：輸出 lock_us，不重發 fire_us
   r.cmd(1, 0x02); r.run(1);
   CHECK(r.sink.already.size() == 1 && r.sink.fire.empty() && r.nv.sets == 0);
 }
 static void tSepNvWriteFail() {
   g_cases++; PRig r; r.boot(); r.nv.failSet = true;
   r.cmd(1, 0x01); r.run(1);
-  CHECK(r.sink.nvFail.size() == 1 && r.sink.fire.empty() && r.sink.pwm[0] == 1000);
+  CHECK(r.sink.nvFail.size() == 1 && r.sink.fire.empty() && r.sink.pwm[0] == 1500);
   CHECK(r.core.drvState() == DrvState::READY && r.sink.fault == 0);  // 不進 FAULT
   r.nv.failSet = false; r.cmd(2, 0x01); r.run(1);  // 重試
-  CHECK(r.sink.fire.size() == 1 && r.sink.pwm[0] == 2000);
+  CHECK(r.sink.fire.size() == 1 && r.sink.pwm[0] == 1542);
 }
 static void tSepSeqAndInvalid() {
   g_cases++; PRig r;
   r.cmd(1, 0x01); CHECK(r.sink.drops.back() == DropReason::NOT_READY);
   r.boot();
   r.cmd(5, 0x01, false); CHECK(r.sink.drops.back() == DropReason::INVALID && r.sink.fire.empty());
-  r.cmd(5, 0x01); r.cmd(5, 0x02); r.cmd(4, 0x04); r.run(1);
-  CHECK(r.sink.fire.size() == 1 && r.sink.pwm[1] == 1000 && r.sink.pwm[2] == 1000);
+  r.cmd(5, 0x01); r.cmd(5, 0x02); r.cmd(4, 0x02); r.run(1);
+  CHECK(r.sink.fire.size() == 1 && r.sink.fire[0] == 0 && r.sink.pwm[1] == 1500);
 }
 static void tSepNoTimeoutAndUv() {
-  g_cases++; PRig r; r.boot(); r.cmd(1, 0x04); r.run(5);
+  g_cases++; PRig r; r.boot(); r.cmd(1, 0x02); r.run(5);
   r.core.uvIn(UvState::UV_SHED); r.run(200);  // 長時間無命令：SEP 不動
-  CHECK(r.sink.pwm[2] == 2000 && r.sink.pwm[0] == 1000 && r.sink.uv == 1 && r.core.firedMask() == 0x04);
+  CHECK(r.sink.pwm[1] == 1542 && r.sink.pwm[0] == 1500 && r.sink.uv == 1 && r.core.firedMask() == 0x02);
 }
-static void tSepThreeOnly() {
-  // 3×MG996R（SSS §7）：mask bit3（舊 SEP_4）被忽略，不寫 NV、不發 fire
-  g_cases++; PRig r; r.boot(); r.cmd(1, 0x0F); r.run(1);
-  CHECK(r.sink.fire.size() == 3 && r.nv.mask == 0x07 && r.sink.pwm[3] == 0);
+static void tSepTwoOnly() {
+  // 2×MG92B（PINMAP §1）：FlightMode 仍送 0x07；bit2（舊第三顆）與 bit3 被忽略，不寫 NV、不發 fire
+  g_cases++; PRig r; r.boot(); r.cmd(1, 0x07); r.run(1);
+  CHECK(r.sink.fire.size() == 2 && r.sink.fire[0] == 0 && r.sink.fire[1] == 1);
+  CHECK(r.nv.mask == 0x03 && r.core.firedMask() == 0x03 && r.sink.pwm[0] == 1542 && r.sink.pwm[1] == 1542);
+  CHECK(r.sink.pwm[2] == 0 && r.sink.pwm[3] == 0);
+  g_cases++; { PRig q; q.boot(); q.cmd(1, 0x04); q.run(1);  // 只有 bit2 → 什麼都不放
+    CHECK(q.sink.fire.empty() && q.nv.sets == 0 && q.sink.pwm[0] == 1500 && q.sink.pwm[1] == 1500); }
+  g_cases++; { CHECK(kSepCh == 2 && kSepBits == 0x03); }
 }
 
-static void tServoModelRoleMismatch() {
-  g_cases++; {  // MG996R + TAIL invalid for ServoSimCore
-    SRig r; r.p.model = ServoModel::MG996R; r.p.role = ServoRole::TAIL; r.core.configure(r.p);
-    r.boot();
-    CHECK(r.core.drvState() == DrvState::FAULT);
-    CHECK(r.sink.lastFault == FaultReason::MODEL_ROLE_MISMATCH);
-    CHECK(r.sink.mismatch == 1 && r.sink.ready == 0);
-  }
-  g_cases++; {  // SG90 + GIMBAL but channel_count=4 → FAULT
-    SRig r(4); r.p.model = ServoModel::SG90; r.p.role = ServoRole::GIMBAL; r.core.configure(r.p);
-    r.boot();
-    CHECK(r.core.drvState() == DrvState::FAULT);
-    CHECK(r.sink.lastFault == FaultReason::MODEL_ROLE_MISMATCH);
-    CHECK(r.sink.lastCh == 4);
-  }
-  g_cases++; {  // SG90 + GIMBAL + 2 → READY
-    SRig r(2); r.p.model = ServoModel::SG90; r.p.role = ServoRole::GIMBAL; r.core.configure(r.p);
-    r.boot();
-    CHECK(r.core.drvState() == DrvState::READY && r.sink.ready == 1 && r.sink.mismatch == 0);
-  }
-}
 static void tSepModelRoleMismatch() {
   g_cases++; {  // SG90 + SEP invalid
     PRig r; r.p.model = ServoModel::SG90; r.p.role = ServoRole::SEP; r.core.configure(r.p);
@@ -236,16 +221,61 @@ static void tSepModelRoleMismatch() {
     r.boot();
     CHECK(r.core.drvState() == DrvState::FAULT && r.sink.mismatch == 1);
   }
-  g_cases++; {  // defaults MG996R+SEP → READY
+  g_cases++; {  // MG996R + SEP：舊分離型號，已不接受 → FAULT
+    PRig r; r.p.model = ServoModel::MG996R; r.p.role = ServoRole::SEP; r.core.configure(r.p);
+    r.boot();
+    CHECK(r.core.drvState() == DrvState::FAULT && r.sink.mismatch == 1 && r.sink.ready == 0);
+  }
+  g_cases++; {  // MG92B + GIMBAL invalid
+    PRig r; r.p.model = ServoModel::MG92B; r.p.role = ServoRole::GIMBAL; r.core.configure(r.p);
+    r.boot();
+    CHECK(r.core.drvState() == DrvState::FAULT && r.sink.mismatch == 1);
+  }
+  g_cases++; {  // defaults MG92B+SEP → READY
     PRig r; r.boot();
     CHECK(r.core.drvState() == DrvState::READY && r.sink.mismatch == 0);
+  }
+  g_cases++; {  // Sim 列舉數值 = FPP ServoModel 數值
+    CHECK(static_cast<int>(ServoModel::SG90) == 0 && static_cast<int>(ServoModel::MG996R) == 1 && static_cast<int>(ServoModel::MG92B) == 2);
+  }
+}
+
+static void tServoModelRoleMismatch() {
+  g_cases++; {  // MG996R + TAIL invalid for ServoSimCore
+    SRig r; r.p.model = ServoModel::MG996R; r.p.role = ServoRole::TAIL; r.core.configure(r.p);
+    r.boot();
+    CHECK(r.core.drvState() == DrvState::FAULT);
+    CHECK(r.sink.lastFault == FaultReason::MODEL_ROLE_MISMATCH);
+    CHECK(r.sink.mismatch == 1 && r.sink.ready == 0);
+  }
+  g_cases++; {  // SG90 + GIMBAL（雲台已取消）→ FAULT
+    SRig r(4); r.p.model = ServoModel::SG90; r.p.role = ServoRole::GIMBAL; r.core.configure(r.p);
+    r.boot();
+    CHECK(r.core.drvState() == DrvState::FAULT);
+    CHECK(r.sink.lastFault == FaultReason::MODEL_ROLE_MISMATCH);
+    CHECK(r.sink.lastCh == 4);
+  }
+  g_cases++; {  // MG92B + TAIL invalid for ServoSimCore (MG92B is SEP only)
+    SRig r; r.p.model = ServoModel::MG92B; r.p.role = ServoRole::TAIL; r.core.configure(r.p);
+    r.boot();
+    CHECK(r.core.drvState() == DrvState::FAULT);
+    CHECK(r.sink.lastFault == FaultReason::MODEL_ROLE_MISMATCH);
+    CHECK(r.sink.mismatch == 1 && r.sink.ready == 0);
+  }
+  g_cases++; {  // SG90 + CHUTE 不是 ServoDriver 的角色（開傘用 ChuteServoDriver）→ FAULT
+    SRig r(4); r.p.model = ServoModel::SG90; r.p.role = ServoRole::CHUTE; r.core.configure(r.p);
+    r.boot();
+    CHECK(r.core.drvState() == DrvState::FAULT && r.sink.mismatch == 1);
+  }
+  g_cases++; {  // ServoRole 數值：TAIL=0、GIMBAL=1（保留）、SEP=2、CHUTE=3
+    CHECK(static_cast<int>(ServoRole::GIMBAL) == 1 && static_cast<int>(ServoRole::CHUTE) == 3);
   }
 }
 
 int main() {
-  tServoHandshake(); tServoFault(); tServoClamp(); tServoSeq(); tServoLockNeutral(); tServoBootLockedNoEvent(); tServoTimeout(); tServoTimeoutEdges(); tServoUv(); tGimbalTwoCh();
+  tServoHandshake(); tServoFault(); tServoClamp(); tServoSeq(); tServoLockNeutral(); tServoBootLockedNoEvent(); tServoTimeout(); tServoTimeoutEdges(); tServoUv(); tGimbalRemoved();
   tServoModelRoleMismatch();
-  tSepHandshake(); tSepFireOnce(); tSepNvPersist(); tSepNvWriteFail(); tSepSeqAndInvalid(); tSepNoTimeoutAndUv(); tSepThreeOnly();
+  tSepHandshake(); tSepFireOnce(); tSepNvPersist(); tSepNvWriteFail(); tSepSeqAndInvalid(); tSepNoTimeoutAndUv(); tSepTwoOnly();
   tSepModelRoleMismatch();
   std::printf("%s: %d cases, %d failures\n", g_fail ? "FAILED" : "PASSED", g_cases, g_fail);
   return g_fail ? 1 : 0;
