@@ -100,7 +100,7 @@ module UsMcu {
 
     # GNSS（C6）：目前只送紀錄，不接任何估態或控制元件。
     connections GnssChain {
-      # fixOut[0]（遙測）不接線：UsMcu 尚無自訂 tlmSend，下行鏈由 Edward 決定。
+      # fixOut[0]（遙測）仍不接線：上級下行鏈定案走 WiFi（UsMcu 192.168.4.12:4212），但 UsMcu 目前還沒有自訂 tlmSend，也沒有接 WiFi 下行；之後由無線組另開 PR 接上。
       gnssDriver.fixOut[1] -> sdLogger.gnssIn
     }
 

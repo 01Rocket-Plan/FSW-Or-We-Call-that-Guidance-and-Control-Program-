@@ -49,7 +49,7 @@ SIL 預設 MPU 讀值是靜置（accel Z＝2048 LSB＝1 g、gyro＝0），所以
 | gimbalServoDriver（0x3200） | Servo 組模組找不到自己的標頭（issue） |
 | 上級開傘驅動 | 沒有元件（FM-IN-7） |
 | 相機不併入本部署（見 `Deployments/UsCam`） | — |
-| `gnssDriver.fixOut[0]` → 遙測 | 未接線；UsMcu 沒有自訂 `tlmSend`，上級無線下行鏈待 Edward 決定 |
+| `gnssDriver.fixOut[0]` → 遙測 | 未接線；上級下行鏈定案走 WiFi（UsMcu `192.168.4.12:4212`），LoRa 全面棄用。UsMcu 目前還沒有接遙測送出（沒有自訂 `tlmSend`，也沒有接 WiFi 下行），所以 `fixOut[0]` 仍然沒有接線；之後由無線組另開 PR 接上 |
 | GNSS 實機部署 | 已有 ESP32-S3 UART1 程式，尚未實機驗證；MCU 的 ESP32 平台部署尚未完成 |
 
 ## GNSS（ESP32-S3）
