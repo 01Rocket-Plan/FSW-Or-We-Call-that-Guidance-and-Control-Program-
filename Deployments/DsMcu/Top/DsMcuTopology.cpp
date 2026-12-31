@@ -61,6 +61,8 @@ void setupTopology(const TopologyState& state) {
   readParameters();
   loadParameters();
   dsBreakwire.configureGpio(flightMode.dsBreakwireGpio());
+  // 異常重開且 NvFlags 已記錄離台 → 斷線直接持續拉低（Phase 2）；正常上電清除離台紀錄
+  dsBreakwire.configureBoot(platform.resetCause());
   startTasks(state);
   if (state.hostname != nullptr && state.port != 0) {
     Os::TaskString name("ReceiveTask");

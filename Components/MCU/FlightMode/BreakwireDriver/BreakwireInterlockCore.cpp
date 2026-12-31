@@ -112,6 +112,15 @@ bool DsBreakwireCore::isFlightMode(FmMode m) {
   }
 }
 
+bool DsBreakwireCore::resumeAfterReboot(ResetCause cause, bool liftoffFlagSet) {
+  if (m_phase != DsBwPhase::PAD_MONITOR) return false;
+  if (!isAbnormalReset(cause) || !liftoffFlagSet) return false;
+  m_phase = DsBwPhase::FLIGHT_HOLD_LOW;
+  m_usGo = false;
+  m_pulsing = false;
+  return true;
+}
+
 DsBwOut DsBreakwireCore::tick(bool pinHigh, FmMode dsMode) {
   DsBwOut out{};
 

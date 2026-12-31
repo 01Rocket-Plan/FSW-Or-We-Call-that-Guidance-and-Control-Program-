@@ -2,7 +2,8 @@ module Mcu {
 
   @ 上級斷線互鎖與分離偵測驅動（UsMcu GPIO21 ↔ DsMcu GPIO21 開汲極＋兩級共地，各掛外部 10 kΩ 上拉到 3.3 V）。
   @ Base ID 0x1480（FlightMode 0x1400 ＋ 0x80）。接 rg1kHz，排在 flightMode 之前。
-  @ Phase 1（架上）：GO 送 50 ms／50 ms 心跳方波、NO-GO 釋放；固定回報 sepSwitchOpen=false。
+  @ Phase 1（架上）：GO 送 50 ms／50 ms 心跳方波、NO-GO 釋放；依下級每 50 ms 的 5 ms 在線脈衝判斷連著，
+  @   連續 300 ms 沒收到下級脈衝 → 回報 sepSwitchOpen=true（交給 FlightMode 既有去彈跳與退回做法）。
   @ Phase 2（交接後）：偵測下級持續拉低滿 20 ms 後永久釋放輸出，改為純輸入讀斷線（LOW＝連著、HIGH＝斷開）。
   @ 不新增遙測頻道。
   passive component BreakwireDriver {

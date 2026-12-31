@@ -3,5 +3,5 @@ set(SOURCE_FILES
   "${CMAKE_CURRENT_LIST_DIR}/DsBreakwireDriver.fpp"
   "${CMAKE_CURRENT_LIST_DIR}/DsBreakwireDriver.cpp"
 )
-set(MOD_DEPS RocketTypes Components_MCU_FlightMode_BreakwireDriver)
+set(MOD_DEPS RocketTypes Components_MCU_FlightMode_BreakwireDriver Components_Power_NvFlags Components_MCU_Platform)
 register_fprime_module()

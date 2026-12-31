@@ -31,6 +31,7 @@
 #include <cstdint>
 
 #include "Components/MCU/FlightMode/FlightModeCore.hpp"
+#include "Components/MCU/Platform/PlatformCore.hpp"
 
 namespace Mcu {
 
@@ -123,6 +124,10 @@ class DsBreakwireCore {
   //! 每拍（1 kHz＝1 ms）呼叫一次。
   //! pinHigh：上一拍驅動設定後讀到的 GPIO21 實際電位。
   DsBwOut tick(bool pinHigh, FmMode dsMode);
+
+  //! 開機時呼叫一次：異常重開（isAbnormalReset）且 NvFlags 已記錄離台 → 直接進 Phase 2（持續拉低、不發脈衝）。
+  //! 其他情況維持 Phase 1（開機預設 NO-GO）。回傳是否直接進入 Phase 2。
+  bool resumeAfterReboot(ResetCause cause, bool liftoffFlagSet);
 
   DsBwPhase phase() const { return m_phase; }
   bool usGo() const { return m_usGo; }

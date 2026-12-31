@@ -2,8 +2,11 @@ module Mcu {
 
   @ 下級斷線互鎖驅動（DsMcu GPIO21 ↔ UsMcu GPIO21 開汲極＋兩級共地，各掛外部 10 kΩ 上拉到 3.3 V）。
   @ Base ID 0x1480（DsMcu 部署空間，FlightMode 0x1400 ＋ 0x80）。接 rg1kHz，排在 flightMode 之後、platform 之前。
-  @ Phase 1（架上，PAD_IDLE／ARMED／HANGFIRE）：純輸入監看上級 10 Hz 心跳方波；
+  @ Phase 1（架上，PAD_IDLE／ARMED／HANGFIRE）：每 50 ms 在線路 HIGH 時拉低 5 ms 發在線脈衝給上級，
+  @   並監看上級 10 Hz 心跳方波（量測時排除自己的脈衝）；
   @   有效方波 → usGoOut(true)；逾 300 ms 無有效半週期（斷電／當機／NO-GO／斷線／短路／雜訊）→ usGoOut(false) 撤掉 RocketStatus.ready。
+  @ 開機：異常重開（WATCHDOG／BROWNOUT／PANIC）且 NvFlags phase 已記錄離台 → 直接進 Phase 2；
+  @   正常上電／軟體重開 → 清除離台紀錄，維持 Phase 1。
   @ Phase 2（離台後）：收到 flightMode 進入飛行態後持續拉低（LOW），供上級分離斷線偵測，並忽略上級狀態。
   @ 不新增遙測頻道。
   passive component DsBreakwireDriver {
@@ -17,6 +20,12 @@ module Mcu {
     @ → umbilicalLink.usGoIn（上級互鎖結論：true＝GO、false＝NO-GO）
     output port usGoOut: RocketTypes.UsInterlockPort
 
+    @ → nvFlags.phaseGet（讀離台紀錄）
+    output port phaseGetOut: Power.PhaseGet
+
+    @ → nvFlags.phaseSet（寫／清除離台紀錄）
+    output port phaseSetOut: Power.PhaseSet
+
     time get port timeCaller
     event port eventOut
     text event port textEventOut
@@ -29,6 +38,12 @@ module Mcu {
 
     @ 下級離台，斷線切換為持續拉低（Phase 2）
     event DsBreakwireHoldLow() severity activity high format "下級離台，斷線切換為持續拉低（Phase 2）"
+
+    @ 異常重開且 NvFlags 已記錄離台 → 開機直接持續拉低（Phase 2）
+    event DsBreakwireResumeHoldLow() severity warning high format "下級異常重開且已離台，斷線直接持續拉低（Phase 2）"
+
+    @ 離台紀錄寫入或清除失敗
+    event DsLiftoffFlagWriteFail() severity warning high format "下級離台紀錄寫入 NvFlags 失敗"
   }
 
 }

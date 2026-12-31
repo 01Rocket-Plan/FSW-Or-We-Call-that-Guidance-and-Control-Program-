@@ -10,6 +10,7 @@
 #include "Components/MCU/FlightMode/BreakwireDriver/BreakwireHal.hpp"
 #include "Components/MCU/FlightMode/BreakwireDriver/BreakwireInterlockCore.hpp"
 #include "Components/MCU/FlightMode/DsBreakwireDriver/DsBreakwireDriverComponentAc.hpp"
+#include "Components/MCU/Platform/PlatformCore.hpp"
 
 namespace Mcu {
 
@@ -20,6 +21,10 @@ class DsBreakwireDriver final : public DsBreakwireDriverComponentBase {
 
   //! 拓樸設定階段呼叫（loadParameters 之後，傳入 flightMode.dsBreakwireGpio()）
   void configureGpio(U8 gpio);
+
+  //! 拓樸設定階段呼叫（nvFlags.configure 之後）：依重開原因與 NvFlags 離台紀錄決定是否直接進 Phase 2。
+  //! 非異常重開（正常上電／軟體重開／未知）時清除離台紀錄。
+  void configureBoot(ResetCause cause);
 
   //! 拓樸或測試替換 HAL；不呼叫時 ESP_PLATFORM 用 Esp32BreakwireHal、SIL 用 SimDsBreakwireHal
   void setHal(IBreakwireHal& hal) { m_hal = &hal; }
@@ -33,6 +38,7 @@ class DsBreakwireDriver final : public DsBreakwireDriverComponentBase {
   bool usGo() const { return m_core.usGo(); }
   DsBwPhase phase() const { return m_core.phase(); }
   U32 totalValidHalves() const { return m_core.totalValidHalves(); }
+  bool liftoffFlagWritten() const { return m_flagWritten; }
 
  private:
   void schedIn_handler(FwIndexType portNum, U32 context) override;
@@ -48,6 +54,7 @@ class DsBreakwireDriver final : public DsBreakwireDriverComponentBase {
   FmMode m_dsMode;
   U8 m_gpio;
   U32 m_samples;
+  bool m_flagWritten;
 };
 
 }  // namespace Mcu

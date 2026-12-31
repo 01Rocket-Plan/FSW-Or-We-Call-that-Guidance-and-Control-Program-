@@ -31,6 +31,7 @@ $CXX -std=c++14 -Wall -Wextra -Werror -O0 -I"$ROOT" \
   "$HERE/FlightModeCore.cpp" \
   "$ROOT/Components/Wireless/PadLink/PadLinkCodec.cpp" \
   "$ROOT/Components/Wireless/UmbilicalLink/UmbilicalLinkCore.cpp" \
+  "$ROOT/Components/Power/NvFlags/NvFlagsCore.cpp" \
   "$HERE/test/BreakwireInterlockTest.cpp" \
   -o "$OUT_BI"
 "$OUT_BI"

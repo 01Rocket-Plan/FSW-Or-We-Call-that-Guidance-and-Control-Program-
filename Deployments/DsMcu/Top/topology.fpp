@@ -121,6 +121,8 @@ module DsMcu {
       flightMode.modeOut[0] -> estimator.modeIn
       flightMode.modeOut[1] -> controller.modeIn
       flightMode.modeOut[3] -> dsBreakwire.modeIn
+      dsBreakwire.phaseGetOut -> nvFlags.phaseGet
+      dsBreakwire.phaseSetOut -> nvFlags.phaseSet
 
       # 控制 → 作動
       controller.finCmdOut -> actuatorMgr.finCmdIn

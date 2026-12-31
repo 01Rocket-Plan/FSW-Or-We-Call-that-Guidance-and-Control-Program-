@@ -11,6 +11,9 @@
 #include "Components/MCU/FlightMode/BreakwireDriver/BreakwireInterlockCore.hpp"
 #include "Components/MCU/FlightMode/FlightModeCore.hpp"
 #include "Components/Wireless/UmbilicalLink/UmbilicalLinkCore.hpp"
+#include "Components/MCU/Platform/PlatformCore.hpp"
+#include "Components/Power/NvFlags/NvFlagsCore.hpp"
+#include "Components/Power/NvFlags/RamNvStore.hpp"
 
 namespace {
 
@@ -84,7 +87,16 @@ void testNormalPadStartupAndGo() {
   PadLink::UmbilicalLinkCore umb(uart, 1);
   umb.setMode(static_cast<std::uint8_t>(Mcu::FmMode::PAD_IDLE));
   umb.setBit(PadLink::kRocketBitHardMask, 0.0);
-  CHECK(!umb.computeReady(0.0), "未收到上級結論前 ready 必須為 false（fail-safe）");
+  CHECK(umb.computeReady(0.0), "requireUsInterlock=false 且從未收到上級結論 → 沿用原本 ready 判斷");
+  {
+    PadLink::UmbilicalLinkCore req(uart, 1);
+    PadLink::UmbilicalLinkParams rp;
+    rp.requireUsInterlock = true;
+    req.configure(rp);
+    req.setMode(static_cast<std::uint8_t>(Mcu::FmMode::PAD_IDLE));
+    req.setBit(PadLink::kRocketBitHardMask, 0.0);
+    CHECK(!req.computeReady(0.0), "requireUsInterlock=true 且未收到上級結論 → ready=false（fail-safe）");
+  }
 
   bool everBrokenOnPad = false;
   for (int ms = 0; ms < 250; ++ms) {
@@ -564,6 +576,184 @@ void testDsPulseOnlyWhenLineHigh() {
   CHECK(startsWhileUsLow == 0, "US 拉低期間 DS 不開始脈衝（脈衝落在 US 釋放半週期）");
 }
 
+
+//! 模擬 DsBreakwireDriver 對 NvFlags phase 欄位的離台紀錄（與驅動相同的標記與清除規則）
+constexpr std::uint32_t kDsLiftoffPhaseMark = 0x44534C31u;
+
+struct DsNvRecord {
+  NvFlags::RamNvStore store;
+  void writeLiftoff() {
+    NvFlags::NvFlagsCore c(store);
+    (void)c.init();
+    (void)c.setPhase(kDsLiftoffPhaseMark, 0);
+  }
+  std::uint32_t read() {
+    NvFlags::NvFlagsCore c(store);
+    (void)c.init();
+    return c.phase();
+  }
+  //! 開機：非異常重開且紀錄為離台標記 → 清除；回傳讀到的離台紀錄
+  bool bootRead(Mcu::ResetCause cause) {
+    NvFlags::NvFlagsCore c(store);
+    (void)c.init();
+    const bool flag = c.phase() == kDsLiftoffPhaseMark;
+    if (!Mcu::isAbnormalReset(cause) && flag) (void)c.setPhase(0u, 0);
+    return flag;
+  }
+};
+
+void testDsAbnormalRebootInFlight() {
+  std::printf("CP-BI-19（DS 飛行中、分離前異常重開：有離台紀錄 → 直接 Phase 2 持續拉低，US 維持連著、不開傘）\n");
+  const Mcu::ResetCause causes[3] = {Mcu::ResetCause::WATCHDOG, Mcu::ResetCause::BROWNOUT, Mcu::ResetCause::PANIC};
+  for (const Mcu::ResetCause cause : causes) {
+    PairRig r;
+    r.step(false, Mcu::FmMode::PAD_IDLE, 1000);
+    r.step(false, Mcu::FmMode::LIFTOFF, 300);
+    CHECK(r.ds.phase() == Mcu::DsBwPhase::FLIGHT_HOLD_LOW, "DS 離台後進 Phase 2");
+    DsNvRecord nv;
+    nv.writeLiftoff();  // 驅動觀察到離台時寫入
+
+    // US 已在 Phase 2
+    CHECK(r.us.phase() == Mcu::UsBwPhase::BREAKWIRE, "US 已交接進 Phase 2");
+
+    // DS 異常重開：新的核心，重開期間腳位釋放
+    Mcu::DsBreakwireCore fresh;
+    r.wire.dsDriveLow = false;
+    const bool flag = nv.bootRead(cause);
+    const bool resumed = fresh.resumeAfterReboot(cause, flag);
+    CHECK(resumed, "異常重開且有離台紀錄 → 直接 Phase 2");
+    r.wire.dsDriveLow = true;  // 驅動 configureBoot 立即拉低
+    r.ds = fresh;
+
+    Mcu::FlightModeCore fm;
+    fm.setRole(Mcu::FmRole::US);
+    Mcu::FmInputs in{};
+    Mcu::FmGroundCmd cmd{};
+    Mcu::FmOutputs fmOut{};
+    bool sawOpen = false;
+    bool sawChute = false;
+    bool dsEverReleased = false;
+    double t = 0.0;
+    for (int i = 0; i < 3000; ++i) {
+      const bool usPin = r.wire.usPinHigh();
+      const bool dsPin = r.wire.dsPinHigh();
+      r.usOut = r.us.tick(usPin, false);
+      // FM-20 不恢復飛行態：重開後 DS 的 FlightMode 回到 PAD_IDLE
+      r.dsOut = r.ds.tick(dsPin, Mcu::FmMode::PAD_IDLE);
+      r.wire.usDriveLow = r.usOut.driveLow;
+      r.wire.dsDriveLow = r.dsOut.driveLow;
+      if (!r.dsOut.driveLow) dsEverReleased = true;
+      if (r.usOut.sepSwitchOpen) sawOpen = true;
+      in.t_s = t;
+      in.mpu_valid = true;
+      in.mpu_accel_mag_mps2 = 0.0f;
+      in.sep_switch_open = r.usOut.sepSwitchOpen;
+      fm.tick(in, cmd, fmOut);
+      if (fmOut.chuteUs) sawChute = true;
+      t += 0.001;
+    }
+    CHECK(!dsEverReleased, "重開後 DS 持續拉低、不再發 Phase 1 脈衝");
+    CHECK(r.ds.phase() == Mcu::DsBwPhase::FLIGHT_HOLD_LOW, "重開後 DS 維持 Phase 2");
+    CHECK(!sawOpen && !r.us.linkLost(), "US 一直讀到連著");
+    CHECK(!sawChute, "US 不開傘");
+    CHECK(nv.read() == kDsLiftoffPhaseMark, "異常重開不清除離台紀錄");
+  }
+}
+
+void testDsAbnormalRebootOnPad() {
+  std::printf("CP-BI-20（DS 架上異常重開、無離台紀錄：維持 Phase 1，不自行進 HOLD_LOW、不誤判 GO）\n");
+  const Mcu::ResetCause causes[3] = {Mcu::ResetCause::WATCHDOG, Mcu::ResetCause::BROWNOUT, Mcu::ResetCause::PANIC};
+  for (const Mcu::ResetCause cause : causes) {
+    // 情境 A：US 正常送心跳
+    {
+      PairRig r;
+      r.step(false, Mcu::FmMode::PAD_IDLE, 1000);
+      CHECK(r.ds.usGo(), "重開前 DS 讀到 GO");
+      DsNvRecord nv;  // 架上從未離台 → 無紀錄
+      Mcu::DsBreakwireCore fresh;
+      r.wire.dsDriveLow = false;
+      const bool resumed = fresh.resumeAfterReboot(cause, nv.bootRead(cause));
+      CHECK(!resumed, "無離台紀錄 → 不進 Phase 2");
+      r.ds = fresh;
+      bool everHold = false;
+      bool everDroveLow = false;
+      for (int i = 0; i < 200; ++i) {
+        r.step(false, Mcu::FmMode::PAD_IDLE, 1);
+        if (r.ds.phase() == Mcu::DsBwPhase::FLIGHT_HOLD_LOW) everHold = true;
+        if (r.dsOut.driveLow && r.ds.phase() == Mcu::DsBwPhase::FLIGHT_HOLD_LOW) everDroveLow = true;
+      }
+      CHECK(!everHold && !everDroveLow, "架上異常重開不自行進 HOLD_LOW");
+      CHECK(r.ds.phase() == Mcu::DsBwPhase::PAD_MONITOR, "維持 Phase 1");
+      r.step(false, Mcu::FmMode::PAD_IDLE, 800);
+      CHECK(r.ds.usGo(), "US 心跳正常時重開後重新確認 GO");
+    }
+    // 情境 B：US NO-GO（釋放）
+    {
+      PairRig r;
+      r.step(true, Mcu::FmMode::PAD_IDLE, 1000);
+      DsNvRecord nv;
+      Mcu::DsBreakwireCore fresh;
+      r.wire.dsDriveLow = false;
+      CHECK(!fresh.resumeAfterReboot(cause, nv.bootRead(cause)), "無離台紀錄 → 不進 Phase 2");
+      r.ds = fresh;
+      bool everGo = false;
+      for (int i = 0; i < 1500; ++i) {
+        r.step(true, Mcu::FmMode::PAD_IDLE, 1);
+        if (r.ds.usGo()) everGo = true;
+      }
+      CHECK(!everGo, "US NO-GO 時架上重開不誤判 GO");
+      CHECK(r.ds.phase() == Mcu::DsBwPhase::PAD_MONITOR, "維持 Phase 1");
+    }
+    // 情境 C：US 未上電（線路只靠上拉）
+    {
+      PairRig r;
+      DsNvRecord nv;
+      Mcu::DsBreakwireCore fresh;
+      CHECK(!fresh.resumeAfterReboot(cause, nv.bootRead(cause)), "無離台紀錄 → 不進 Phase 2");
+      r.ds = fresh;
+      bool everGo = false;
+      for (int i = 0; i < 1500; ++i) {
+        const bool dsPin = r.wire.dsPinHigh();
+        r.dsOut = r.ds.tick(dsPin, Mcu::FmMode::PAD_IDLE);
+        r.wire.dsDriveLow = r.dsOut.driveLow;
+        if (r.ds.usGo()) everGo = true;
+      }
+      CHECK(!everGo && r.ds.phase() == Mcu::DsBwPhase::PAD_MONITOR, "US 未上電時架上重開維持 NO-GO、Phase 1");
+    }
+  }
+}
+
+void testDsNormalPowerOnWithStaleFlag() {
+  std::printf("CP-BI-21（正常上電／軟體重開帶著舊離台紀錄：清除紀錄並維持 Phase 1）\n");
+  const Mcu::ResetCause causes[3] = {Mcu::ResetCause::POWER_ON, Mcu::ResetCause::SOFTWARE, Mcu::ResetCause::UNKNOWN};
+  for (const Mcu::ResetCause cause : causes) {
+    PairRig r;
+    DsNvRecord nv;
+    nv.writeLiftoff();  // 上次飛行留下的紀錄
+    Mcu::DsBreakwireCore fresh;
+    const bool flag = nv.bootRead(cause);
+    CHECK(flag, "開機時讀到舊離台紀錄");
+    CHECK(!fresh.resumeAfterReboot(cause, flag), "非異常重開即使有紀錄也不進 Phase 2");
+    CHECK(nv.read() == 0u, "非異常重開清除離台紀錄");
+    r.ds = fresh;
+    bool everHold = false;
+    for (int i = 0; i < 1000; ++i) {
+      r.step(false, Mcu::FmMode::PAD_IDLE, 1);
+      if (r.ds.phase() == Mcu::DsBwPhase::FLIGHT_HOLD_LOW) everHold = true;
+    }
+    CHECK(!everHold && r.ds.phase() == Mcu::DsBwPhase::PAD_MONITOR, "維持 Phase 1");
+    CHECK(r.ds.usGo(), "US 心跳正常 → GO");
+  }
+  // 核心層：異常重開但無紀錄、非異常重開有紀錄，皆不進 Phase 2
+  Mcu::DsBreakwireCore a;
+  CHECK(!a.resumeAfterReboot(Mcu::ResetCause::WATCHDOG, false), "異常重開無紀錄 → Phase 1");
+  Mcu::DsBreakwireCore b;
+  CHECK(!b.resumeAfterReboot(Mcu::ResetCause::POWER_ON, true), "正常上電有紀錄 → Phase 1");
+  Mcu::DsBreakwireCore c;
+  CHECK(c.resumeAfterReboot(Mcu::ResetCause::PANIC, true) && c.phase() == Mcu::DsBwPhase::FLIGHT_HOLD_LOW,
+        "異常重開有紀錄 → Phase 2");
+  CHECK(!c.resumeAfterReboot(Mcu::ResetCause::PANIC, true), "已在 Phase 2 不重複處理");
+}
 }  // namespace
 
 int main() {
@@ -581,6 +771,9 @@ int main() {
   testDsPulsesWhenUpperNoGo();
   testPulseHeartbeatBoundaries();
   testDsPulseOnlyWhenLineHigh();
+  testDsAbnormalRebootInFlight();
+  testDsAbnormalRebootOnPad();
+  testDsNormalPowerOnWithStaleFlag();
 
   std::printf("\nBreakwireInterlockTest: %d passed, %d failed\n", g_pass, g_fail);
   return (g_fail == 0) ? 0 : 1;
