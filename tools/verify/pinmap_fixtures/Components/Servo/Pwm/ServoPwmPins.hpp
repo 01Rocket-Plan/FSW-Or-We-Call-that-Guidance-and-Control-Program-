@@ -1,0 +1,13 @@
+constexpr U8 kUnassigned = 0xFF;
+constexpr U8 kLedcTimerShared = 0;   //!< 共用 timer 0
+constexpr U16 kPwmHz = 50;
+constexpr U8 kResBits = 14;
+constexpr U8 TAIL_GPIO[4] = {4, 5, 6, 7};
+constexpr U8 TAIL_LEDC_CH[4] = {0, 1, 2, 3};
+constexpr U8 TAIL_LEDC_TIMER = kLedcTimerShared;
+constexpr U8 SEP_GPIO[2] = {15, 16};
+constexpr U8 SEP_LEDC_CH[2] = {4, 5};
+constexpr U8 SEP_LEDC_TIMER = kLedcTimerShared;
+constexpr U8 CHUTE_GPIO = 4;
+constexpr U8 CHUTE_LEDC_CH = 0;
+constexpr U8 CHUTE_LEDC_TIMER = kLedcTimerShared;
