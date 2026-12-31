@@ -561,6 +561,8 @@ static void testRecoveryClearsImuGap() {
     s.tick(fPrev, wPad);
     CHECK(std::fabs(s.est.diag().gyroBias_rads[0] - (b0 + (0.001f / 2.0f) * (0.01f - b0))) < 1e-8f,
           "恢復後第二筆依 1 ms 恢復零偏追蹤");
+  }
+}
 // Issue #71：墊上零偏平均與對準後的零偏追蹤都必須使用中位數濾波後的陀螺。
 // 每軸分開測連續 1 拍、2 拍爆值（奇軸用負向），與沒有爆值的對照組逐拍比對。
 static void testBiasAverageFiltered() {
