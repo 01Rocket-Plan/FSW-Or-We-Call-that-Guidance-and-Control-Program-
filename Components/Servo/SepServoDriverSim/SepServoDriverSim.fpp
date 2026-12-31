@@ -1,7 +1,7 @@
 @ Sim shell for SepServoDriver (same ports/params/events). Core: Components/Servo/SimCore.
 module Components {
 
-  @ SepServoDriver Sim. Base ID 0x3180. Valid (model,role)=(MG996R,SEP). No hardware I/O.
+  @ SepServoDriver Sim. Base ID 0x3180. Valid (model,role)=(MG92B,SEP). No hardware I/O.
   passive component SepServoDriverSim {
 
     sync input port schedIn: Svc.Sched
@@ -44,13 +44,13 @@ module Components {
       severity warning high \
       format "SepServoDriverSim model/role mismatch model={} role={}"
 
-    param model: ServoModel default ServoModel.MG996R
+    param model: ServoModel default ServoModel.MG92B
     param role: ServoRole default ServoRole.SEP
-    param lock_us: U16 default MG996R_PULSE_MIN_US
-    param fire_us: U16 default MG996R_PULSE_MAX_US
+    param lock_us: U16 default MG92B_SEP_LOCK_US
+    param fire_us: U16 default MG92B_SEP_FIRE_US
     param fire_hold_s: F32 default 0.5
-    param pulse_min_us: U16 default MG996R_PULSE_MIN_US
-    param pulse_max_us: U16 default MG996R_PULSE_MAX_US
+    param pulse_min_us: U16 default MG92B_PULSE_MIN_US
+    param pulse_max_us: U16 default MG92B_PULSE_MAX_US
     param selftest_deadline_s: F32 default 1.0
   }
 

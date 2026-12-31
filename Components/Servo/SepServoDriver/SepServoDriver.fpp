@@ -1,8 +1,8 @@
-@ MG996R interstage separation SEP_1–3 (DsMcu only；3 顆環排 120°，SSS §7). Identity via params model+role.
+@ MG92B interstage separation SEP_L／SEP_R (DsMcu only；2×MG92B 左右各一，PINMAP §1、§3). Identity via params model+role.
 module Components {
 
-  @ 事件只在狀態改變時記（CmdDropped／UvSeen，#38）。channelMask 只看 bit0–2。
-  @ MG996R SEP_1–3 (DsMcu). Base ID 0x3100. Valid (model,role)=(MG996R,SEP) else FAULT.
+  @ 事件只在狀態改變時記（CmdDropped／UvSeen，#38）。channelMask 只看 bit0–1（bit0 = SEP_L，bit1 = SEP_R）；兩顆同一拍一起釋放。
+  @ MG92B SEP_L／SEP_R (DsMcu). Base ID 0x3100. Valid (model,role)=(MG92B,SEP) else FAULT.
   @ No cmd_timeout→neutral. Fire-once via Power.SepReleasedSet/Get. No sleep.
   passive component SepServoDriver {
 
@@ -51,15 +51,15 @@ module Components {
       severity warning high \
       format "SepServoDriver model/role mismatch model={} role={}"
 
-    @ Hardware model — topology must set MG996R
-    param model: ServoModel default ServoModel.MG996R
+    @ Hardware model — topology must set MG92B
+    param model: ServoModel default ServoModel.MG92B
     @ Role — must be SEP
     param role: ServoRole default ServoRole.SEP
-    param lock_us: U16 default MG996R_PULSE_MIN_US
-    param fire_us: U16 default MG996R_PULSE_MAX_US
+    param lock_us: U16 default MG92B_SEP_LOCK_US
+    param fire_us: U16 default MG92B_SEP_FIRE_US
     param fire_hold_s: F32 default 0.5
-    param pulse_min_us: U16 default MG996R_PULSE_MIN_US
-    param pulse_max_us: U16 default MG996R_PULSE_MAX_US
+    param pulse_min_us: U16 default MG92B_PULSE_MIN_US
+    param pulse_max_us: U16 default MG92B_PULSE_MAX_US
     param selftest_deadline_s: F32 default 1.0
   }
 

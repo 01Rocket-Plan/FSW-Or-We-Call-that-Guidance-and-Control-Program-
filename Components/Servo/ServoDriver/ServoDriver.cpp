@@ -136,14 +136,11 @@ bool ServoDriver::pwmSelftestOk() const {
 }
 
 bool ServoDriver::modelRoleOk() const {
-  // Formal identity: (SG90,TAIL,4) or (SG90,GIMBAL,2) only
+  // Formal identity: (SG90,TAIL,4) only（上級雲台已取消，PINMAP §1）
   if (m_model != Components::ServoModel::SG90) {
     return false;
   }
   if (m_role == Components::ServoRole::TAIL && m_channelCount == 4) {
-    return true;
-  }
-  if (m_role == Components::ServoRole::GIMBAL && m_channelCount == 2) {
     return true;
   }
   return false;

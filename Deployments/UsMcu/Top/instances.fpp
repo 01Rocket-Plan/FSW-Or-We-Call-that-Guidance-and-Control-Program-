@@ -59,6 +59,10 @@ module UsMcu {
     """
   }
 
+  # ---------------------------------------------------------------- 伺服組（S2）
+  @ 上級開傘 SG90（PINMAP §4：GPIO4，LEDC ch 0）。SIL 用 Sim；真機換 ChuteServoDriver 0x3200。
+  @ Base ID 0x3280 ＝ 0x3200 + 0x80（0x3200 原為已取消的雲台實例）
+  instance chuteServoDriverSim: Components.ChuteServoDriverSim base id 0x3280
   # ---------------------------------------------------------------- GNSS（docs/hardware/PINMAP.md）
   @ 上下級共用的 GNSS 真驅動；UART1 GPIO17（TX→GNSS RX）、GPIO18（RX←GNSS TX）
   @ 型號暫沿用 TEL0157；各級最終型號 TBD，待 Edward 決定。
