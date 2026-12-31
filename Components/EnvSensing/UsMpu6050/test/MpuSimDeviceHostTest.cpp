@@ -22,6 +22,7 @@ static void unpack14(const uint8_t* data, int16_t a[3], int16_t g[3]) {
 
 static void testDefaultReset() {
   MpuSimDevice dev;
+  dev.setNoise(false);  // 本測試檢查精確暫存器值；靜置雜訊另由 test_mpu6050_stuck 檢查
   int16_t a[3] = {-1, -1, -1};
   int16_t g[3] = {-1, -1, -1};
   dev.getTruth(a, g);
@@ -41,6 +42,7 @@ static void testDefaultReset() {
 
 static void testSetTruthRegister() {
   MpuSimDevice dev;
+  dev.setNoise(false);
   const int16_t accel[3] = {100, -200, 3072};
   const int16_t gyro[3] = {16, -32, 1640};
   dev.setTruth(accel, gyro);
@@ -66,6 +68,7 @@ static void testSetTruthRegister() {
 
 static void testSetTruthThroughCore() {
   MpuSimDevice dev;
+  dev.setNoise(false);
   const int16_t accel[3] = {0, 0, 2048};      // 1 g
   const int16_t gyro[3] = {1640, 0, 0};       // 100 deg/s at 16.4 LSB/(deg/s)
   dev.setTruth(accel, gyro);

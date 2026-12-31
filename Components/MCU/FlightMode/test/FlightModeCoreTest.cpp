@@ -574,11 +574,22 @@ static void cpUs() {
   s.step();
   s.in.mpu_accel_mag_mps2 = 2.0f;
   CHECK(s.o.mode == FmMode::US_COAST, "第 20 拍去彈跳完成＋MPU 尖峰 → US_COAST");
-  s.step(1499);
-  CHECK(s.nChuteUs == 0 && s.o.mode == FmMode::US_COAST, "1499 ms 不開上級傘");
+  // 每拍 1 ms：第 1～1499 拍都不得開傘，尤其是門檻前一拍。
+  bool early = false;
+  for (int k = 1; k <= 1498; ++k) {
+    s.step();
+    if (s.o.chuteUs || s.n(FmEvent::CMD_CHUTE_US) != 0 || s.o.mode != FmMode::US_COAST) early = true;
+  }
+  CHECK(!early && s.nChuteUs == 0, "1.5 s 前不開上級傘");
   s.step();
-  CHECK(s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE, "滿 1500 ms 當拍開上級傘、只一次");
-  CHECK(std::fabs(s.tChuteUs - (tAccept + 1.5)) < 1e-6, "開傘時刻＝確認分離 + 1.500 s（逐拍精確）");
+  CHECK(std::fabs((s.t - 1e-3) - (tAccept + 1.499)) < 1e-9, "檢查的是門檻前一拍（1499 ms）");
+  CHECK(!s.o.chuteUs && s.nChuteUs == 0 && s.n(FmEvent::CMD_CHUTE_US) == 0 && s.o.mode == FmMode::US_COAST,
+        "1499 ms：門檻前一拍不開上級傘");
+  s.step();
+  CHECK(std::fabs((s.t - 1e-3) - (tAccept + 1.500)) < 1e-9, "檢查的是門檻當拍（1500 ms）");
+  CHECK(s.o.chuteUs && s.nChuteUs == 1 && s.o.mode == FmMode::US_CHUTE && s.n(FmEvent::CMD_CHUTE_US) == 1,
+        "1500 ms：門檻當拍開上級傘");
+  CHECK(std::fabs(s.tChuteUs - (tAccept + 1.5)) < 1e-9, "開傘時刻＝確認分離 + 1.500 s（逐拍精確）");
   CHECK(s.n(FmEvent::CMD_CHUTE_US) == 1, "記 CMD_CHUTE_US");
   s.in.contact_us = true;
   s.step();
