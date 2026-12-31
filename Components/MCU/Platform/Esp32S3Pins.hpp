@@ -122,13 +122,18 @@ constexpr uint8_t kSdSpiHost = 2;
 // 這一級沒有的功能
 constexpr int8_t kUsChute = kNoPin;  //!< 上級開傘 SG90（只在 UsMcu）
 constexpr int8_t kDht22 = kNoPin;    //!< DHT22（只在 UsMcu）
+constexpr int8_t kUsBreakwire = kNoPin;  //!< 上級分離斷線偵測（只在 UsMcu）
+
+// 上下級斷線點火聯鎖：DsMcu GPIO21 ↔ UsMcu GPIO21 開汲極＋兩級共地，外部 10 kΩ 上拉到 3.3 V
+constexpr int8_t kDsBreakwire = 21;
 
 //! 已分配（含預留的臍帶）：重複與禁用腳檢查用
 constexpr int8_t kAssigned[] = {kTail1,  kTail2,   kTail3,   kTail4,  kSepLeft, kSepRight,
                                 kI2cSda, kI2cScl,  kGnssUartTx, kGnssUartRx, kBattAdc,
-                                kUmbilicalUartTx, kUmbilicalUartRx, kSdMosi, kSdSck, kSdMiso, kSdCs};
+                                kUmbilicalUartTx, kUmbilicalUartRx, kSdMosi, kSdSck, kSdMiso, kSdCs,
+                                kDsBreakwire};
 //! 備用（未分配）
-constexpr int8_t kSpare[] = {1, 2, 21, 38, 39, 40, 41, 42};
+constexpr int8_t kSpare[] = {1, 2, 38, 39, 40, 41, 42};
 
 }  // namespace Ds
 
@@ -170,6 +175,9 @@ constexpr int8_t kGnssUartTx = 17;
 constexpr int8_t kGnssUartRx = 18;
 constexpr uint8_t kGnssUartPort = 1;
 
+// 上級分離斷線偵測輸入：GPIO21，外部 10 kΩ 上拉到 3.3 V，斷線環路接 GND（連著 LOW、斷開 HIGH）
+constexpr int8_t kUsBreakwire = 21;
+
 // 這一級沒有的功能（上級雲台已取消；上級沒有尾翼與分離舵機；臍帶只預留在下級）
 constexpr int8_t kTail1 = kNoPin;
 constexpr int8_t kTail2 = kNoPin;
@@ -179,10 +187,11 @@ constexpr int8_t kSepLeft = kNoPin;
 constexpr int8_t kSepRight = kNoPin;
 constexpr int8_t kUmbilicalUartTx = kNoPin;
 constexpr int8_t kUmbilicalUartRx = kNoPin;
+constexpr int8_t kDsBreakwire = kNoPin;  //!< 下級斷線點火聯鎖（只在 DsMcu；上級那一端是 kUsBreakwire）
 
 constexpr int8_t kAssigned[] = {kUsChute, kDht22, kI2cSda, kI2cScl, kSdMosi, kSdSck,
-                                kSdMiso,  kSdCs,  kBattAdc, kGnssUartTx, kGnssUartRx};
-constexpr int8_t kSpare[] = {2, 6, 7, 14, 15, 16, 21, 38, 39, 40, 41, 42, 47, 48};
+                                kSdMiso,  kSdCs,  kBattAdc, kGnssUartTx, kGnssUartRx, kUsBreakwire};
+constexpr int8_t kSpare[] = {2, 6, 7, 14, 15, 16, 38, 39, 40, 41, 42, 47, 48};
 
 }  // namespace Us
 

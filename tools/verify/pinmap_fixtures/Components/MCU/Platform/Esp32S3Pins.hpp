@@ -93,6 +93,8 @@ constexpr uint8_t kSdSpiHost = 2;
 // 這一級沒有的功能
 constexpr int8_t kUsChute = kNoPin;  //!< 上級開傘 SG90（只在 UsMcu）
 constexpr int8_t kDht22 = kNoPin;    //!< DHT22（只在 UsMcu）
+constexpr int8_t kUsBreakwire = kNoPin;  //!< 上級分離斷線偵測（只在 UsMcu）
+constexpr int8_t kDsBreakwire = kNoPin;  //!< 下級斷線點火聯鎖（只在 DsMcu）
 
 //! 已分配（含預留的臍帶）：重複與禁用腳檢查用
 constexpr int8_t kAssigned[] = {kTail1,  kTail2,   kTail3,   kTail4,  kSepLeft, kSepRight,
@@ -150,6 +152,10 @@ constexpr int8_t kSepLeft = kNoPin;
 constexpr int8_t kSepRight = kNoPin;
 constexpr int8_t kUmbilicalUartTx = kNoPin;
 constexpr int8_t kUmbilicalUartRx = kNoPin;
+
+// 上級分離斷線偵測（fixture 維持舊表：未分配）
+constexpr int8_t kUsBreakwire = kNoPin;
+constexpr int8_t kDsBreakwire = kNoPin;
 
 constexpr int8_t kAssigned[] = {kUsChute, kDht22, kI2cSda, kI2cScl, kSdMosi, kSdSck,
                                 kSdMiso,  kSdCs,  kBattAdc, kGnssUartTx, kGnssUartRx};

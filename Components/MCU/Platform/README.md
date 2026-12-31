@@ -62,9 +62,11 @@
 | 電池電壓 ADC（ADC1） | `kBattAdc`、`kBattAdcUnit`、`kBattAdcChannel` | GPIO10（ADC1_CH9） | GPIO1（ADC1_CH0） |
 | GNSS UART1 TX／RX | `kGnssUartTx`、`kGnssUartRx`、`kGnssUartPort` | GPIO17／18 | GPIO17／18 |
 | 臍帶 UART2 TX／RX（預留，TBD） | `kUmbilicalUartTx`、`kUmbilicalUartRx`、`kUmbilicalUartPort` | GPIO47／48 | 無 |
-| 備用 | `kSpare[]` | 1、2、21、38～42 | 2、6、7、14～16、21、38～42、47、48 |
+| 上下級斷線點火聯鎖與分離偵測（上級端，開汲極） | `kUsBreakwire` | 無 | GPIO21 |
+| 上下級斷線點火聯鎖（下級端，開汲極） | `kDsBreakwire` | GPIO21 | 無 |
+| 備用 | `kSpare[]` | 1、2、38～42 | 2、6、7、14～16、38～42、47、48 |
 
-下級傘沒有作動器（分離時靠脆弱繩扯出），所以表裡沒有下級開傘腳。分離偵測不加開關，也沒有分配腳位。
+下級傘沒有作動器（分離時靠脆弱繩扯出），所以表裡沒有下級開傘腳。分離偵測不加開關。上下級之間以單線開汲極斷線相連：UsMcu GPIO21 登記為 `kUsBreakwire`，DsMcu GPIO21 登記為 `kDsBreakwire`，兩級都已從備用腳移除。目前的 `BreakwireDriver`／`DsBreakwireDriver` 仍讀自己的 FPP 參數 `usBreakwireGpio`／`dsBreakwireGpio`（預設 21），尚未改讀本表。
 
 ### 編譯期檢查（`static_assert`，表一改錯就編不過）
 - 同一級內已分配腳位不重複。

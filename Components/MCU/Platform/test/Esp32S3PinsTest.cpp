@@ -39,11 +39,15 @@ int main() {
   CHECK(Ds::kSdMosi == 11 && Ds::kSdSck == 12 && Ds::kSdMiso == 13 && Ds::kSdCs == 14 && Ds::kSdSpiHost == 2,
         "DS SD SPI2 11／12／13／CS 14");
   CHECK(!hasPin(Ds::kUsChute) && !hasPin(Ds::kDht22), "DS 沒有上級開傘、DHT22");
+  CHECK(Ds::kDsBreakwire == 21, "DS 上下級斷線點火聯鎖 GPIO21");
+  CHECK(!hasPin(Us::kDsBreakwire), "US 的下級聯鎖端不用 kDsBreakwire（上級端是 kUsBreakwire）");
   {
-    const int8_t spare[] = {1, 2, 21, 38, 39, 40, 41, 42};
-    CHECK(DsPins::kSpareCount == 8, "DS 備用腳 8 支");
-    for (int i = 0; i < 8; ++i) CHECK(inList(Ds::kSpare, DsPins::kSpareCount, spare[i]), "DS 備用腳清單");
-    CHECK(DsPins::kAssignedCount == 17, "DS 已分配 17 支（含預留臍帶 2 支）");
+    const int8_t spare[] = {1, 2, 38, 39, 40, 41, 42};
+    CHECK(DsPins::kSpareCount == 7, "DS 備用腳 7 支");
+    for (int i = 0; i < 7; ++i) CHECK(inList(Ds::kSpare, DsPins::kSpareCount, spare[i]), "DS 備用腳清單");
+    CHECK(DsPins::kAssignedCount == 18, "DS 已分配 18 支（含預留臍帶 2 支）");
+    CHECK(inList(Ds::kAssigned, DsPins::kAssignedCount, 21), "DS GPIO21 已分配");
+    CHECK(!inList(Ds::kSpare, DsPins::kSpareCount, 21), "DS GPIO21 不再是備用");
   }
 
   std::printf("ST-PINS-US（PINMAP §4 UsMcu）\n");
@@ -58,11 +62,15 @@ int main() {
   CHECK(!hasPin(Us::kTail1) && !hasPin(Us::kTail2) && !hasPin(Us::kTail3) && !hasPin(Us::kTail4), "US 沒有尾翼");
   CHECK(!hasPin(Us::kSepLeft) && !hasPin(Us::kSepRight), "US 沒有分離舵機");
   CHECK(!hasPin(Us::kUmbilicalUartTx) && !hasPin(Us::kUmbilicalUartRx), "US 沒有臍帶");
+  CHECK(Us::kUsBreakwire == 21, "US 上級分離斷線偵測 GPIO21");
+  CHECK(!hasPin(Ds::kUsBreakwire), "DS 沒有上級分離斷線偵測");
   {
-    const int8_t spare[] = {2, 6, 7, 14, 15, 16, 21, 38, 39, 40, 41, 42, 47, 48};
-    CHECK(UsPins::kSpareCount == 14, "US 備用腳 14 支");
-    for (int i = 0; i < 14; ++i) CHECK(inList(Us::kSpare, UsPins::kSpareCount, spare[i]), "US 備用腳清單");
-    CHECK(UsPins::kAssignedCount == 11, "US 已分配 11 支");
+    const int8_t spare[] = {2, 6, 7, 14, 15, 16, 38, 39, 40, 41, 42, 47, 48};
+    CHECK(UsPins::kSpareCount == 13, "US 備用腳 13 支");
+    for (int i = 0; i < 13; ++i) CHECK(inList(Us::kSpare, UsPins::kSpareCount, spare[i]), "US 備用腳清單");
+    CHECK(UsPins::kAssignedCount == 12, "US 已分配 12 支");
+    CHECK(inList(Us::kAssigned, UsPins::kAssignedCount, 21), "US GPIO21 已分配");
+    CHECK(!inList(Us::kSpare, UsPins::kSpareCount, 21), "US GPIO21 不再是備用");
   }
 
   std::printf("ST-PINS-RESERVED（兩級相同的保留腳）\n");
