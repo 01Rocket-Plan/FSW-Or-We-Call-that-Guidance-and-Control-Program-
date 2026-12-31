@@ -82,15 +82,17 @@ PINMAP 兩級的分配都沒有用到禁用腳，本次沒有改任何腳位值�
 - GNSS 組 `Components/Gnss/GnssDriver/GnssPins.hpp`（PR #98）：兩級 UART1 皆為 GPIO17（TX）／GPIO18（RX），與本表一致。
 - 本 PR 不加入上述各組腳位表的交叉 `static_assert`，避免本 PR 依賴其他尚未合併的 PR；各組整合或改引用本表時再補上。
 - 紀錄、電源、相機之後接實體驅動時，也請引用本表。臍帶 UART2（下級 GPIO47／48）只是預留，本 PR 沒有初始化這些腳位，Linux SIL 也不操作硬體 GPIO。
-- `Esp32PlatformHal`、雙核分配、`esp_timer` 等 ESP32 實體層仍未做（見下節）。
+- ESP32 實體層（`Esp32PlatformHal`、兩級雙核分配、`esp_timer` 基準時鐘、PIL）本 PR 都還沒做，細項見下方「還沒做（下一個 PR：ESP32）」。
 
 ## SilImuFeed（SIL 佔位）
 每拍送一筆墊上靜置的 `ImuSample`：比力 `(g·cosθ, 0, g·sinθ)（機體 X 指鼻；θ=0 時 (+g,0,0)）`、角速度 0；開機 `readyDelay_s`（0.1 s）後 `valid=true`。
 **只是佔位**：EnvSensing 的 `ImuDriverSim` 目前用真 F´ 編不過（`EnvSensingBus.fpp` 沒進任何 CMake 模組，見 issue），修好後 DsMcu SIL 改接它，這個元件刪除。
 
 ## 還沒做（下一個 PR：ESP32）
+這一段要用 ESP-IDF 編譯兩級韌體，不需要實體板就能先做；實際時序（1 kHz 迴圈會不會超時、WiFi 會不會干擾）要等拿到板子才能量。Linux SIL 裡看到的迴圈超時是模擬環境造成的，不代表實機。
+
 - `Esp32PlatformHal`（task WDT、reset reason）
-- DS 雙核分配（Core 1：1 kHz 鏈；Core 0：其餘）
+- 兩級（DsMcu、UsMcu）雙核分配：Core 1 跑 1 kHz 飛控鏈（含上級斷線判讀、舵機）；Core 0 跑 WiFi、遙測和其餘工作，避免 WiFi 重連或封包塞車拖慢飛控
 - 用 `esp_timer` 取代 `Svc.LinuxTimer` 當 1 ms 基準時鐘
 - PIL：模擬器經 UART 餵量測
 
