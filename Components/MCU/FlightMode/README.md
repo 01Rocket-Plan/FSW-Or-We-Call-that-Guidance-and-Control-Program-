@@ -147,7 +147,7 @@ D12 或已驗證中止 → ABORT：立刻分離＋開傘各一次；之後開關
 | 編號 | 問題 | 軟體現況 | 硬體要做的 |
 |---|---|---|---|
 | P-1 | 上下級不通訊，上級分不出「墊上被碰開（假分）」和「真的分離」 | **採退回做法取捨（Edward 授權）**：為避免 MPU 架上故障／`FAULT_STUCK`／飛行中重開機導致傘打不開，未閂鎖離台時斷線去彈跳（20 ms）後直接進 1.5 s 讀秒開傘（發射台誤扯可能開傘）；已閂鎖離台後才啟用 `T_lock`／`T_Lock1`／`T_Lock2` | UsMcu GPIO21 斷線環路（外部 10 kΩ 上拉到 3.3 V、接 GND）；`BreakwireDriver`（`0x1480`）已接至 `flightMode.discreteIn` |
-| P-2 | 上級開傘計時起點 | 從「上級開關斷」起算（SSS 從下級下令起算），晚一個舵機放開的時間 | 量舵機放開到開關斷的時間；太長就調 `t_chute_us_s` |
+| P-2 | 上級開傘計時起點 | 從上級確認分離的時刻起算（斷線去彈跳並符合時間規則；退回做法為去彈跳完成時）（SSS 從下級下令起算），晚一個舵機放開的時間 | 量舵機放開到開關斷的時間；太長就調 `t_chute_us_s` |
 | P-3 | 分離開關、著地接觸的電氣定義 | 輸入是 `DiscreteSample.sepSwitchOpen`／`groundContact`（true＝斷開／著地） | 驅動要照這個定義輸出；`hdr.valid=false` 時軟體保留上一筆 |
 
 ## repo 差異（和 SSS 不一樣的地方）
@@ -252,14 +252,15 @@ SSS 的上級從級間鏈路收「下級已下令分離」、下令時刻、禁�
 - 舵權 `FmOutputs.authority`（SSS `_authority`）：core 已算，Controller 目前用模式自己判斷，還沒接
 
 ## 測試
-`./run_host_tests.sh` → `test/FlightModeCoreTest.cpp`，38 組（SSS `test_flight_mode.py` 的 CP-* 移植＋repo 差異＋FM-18b 上級斷線逐拍驗證＋FM-18c 發射台自檢＋FM-20；開關、著地用模擬值），再檢查 `LogicIncomplete` 不列 FM-20：
+`./run_host_tests.sh` → `test/FlightModeCoreTest.cpp`，44 組（SSS `test_flight_mode.py` 的 CP-* 移植＋repo 差異＋FM-18b 上級斷線逐拍驗證＋FM-18c 發射台自檢＋FM-20；開關、著地用模擬值），再檢查 `LogicIncomplete` 不列 FM-20：
 
 CP-INTERLOCK、CP-HANGFIRE（計時／架回報）、CP-FINAL-COUNT（倒數最後一幀＋臍帶拔脫）、
 CP-PARAM-DEFAULTS、CP-NOMINAL（ARMED → 3 s 分離 → 1.1 s 開傘 → 落地）、CP-INHIBIT-SEP、CP-BACKUP-SEP、CP-NO-EARLY-SEP、
 CP-ABORT-D12、CP-ABORT-TIPOFF、CP-WATCHDOG、CP-CMD-WHITELIST、CP-PAD-ABORT、CP-ILLEGAL-TRANS、CP-CHUTE-DS、
 CP-IMU-STALE、CP-PAD-SAFE、CP-SEP-FAIL、CP-FALSE-SEP、CP-ABORT-FOLLOW、CP-LAND-MAX、CP-US、
-CP-US-PAD-PULL、CP-US-BEFORE-LOCK、CP-US-ABORT-LOCK、CP-US-DUAL-CONFIRM、CP-US-SUSPECT-LOCK1、CP-US-AFTER-LOCK1、CP-US-DEBOUNCE、CP-US-FAILSAFE、
+CP-US-PAD-PULL-FALLBACK、CP-US-BEFORE-LOCK、CP-US-ABORT-LOCK、CP-US-DUAL-CONFIRM、CP-US-SUSPECT-LOCK1、CP-US-AFTER-LOCK1、CP-US-DEBOUNCE、CP-US-FAILSAFE、
 CP-US-PAD-MPU（發射台 MPU 自檢）、CP-US-PAD-BW（發射台斷線自檢）、CP-US-PAD-NOGO-FLIGHT（NO-GO 不改離台後邏輯）、
+CP-US-FALLBACK-MPU-DEAD、CP-US-FALLBACK-MPU-STUCK、CP-US-FALLBACK-REBOOT-BROKEN、CP-US-FALLBACK-REBOOT-INTACT、CP-US-SPIKE-NONFINITE、CP-US-BW-HAL、
 CP-RESTART-POWERON、CP-RESTART-REASONS、CP-RESTART-PRESERVE（FmState 原樣）、CP-RESTART-CENTER、CP-RESTART-NORMAL（反覆恢復後整段飛行與沒恢復逐拍一致）、CP-LOGIC-INCOMPLETE。
 管線端另有 `ST-EST-FM20-FLUSH`、`ST-CTL-FM20-CENTER`、`ST-ACT-FM20-FLUSH`（各元件 README 的測試）。
 
