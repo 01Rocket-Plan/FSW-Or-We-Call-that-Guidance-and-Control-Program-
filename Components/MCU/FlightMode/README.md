@@ -16,8 +16,8 @@
   - FlightMode 仍送出 `sepMask=0x07`（三個軟體通道）。FlightMode 是否改成送出 0x03，**待 Edward 決定**。
   - 2×MG92B 伺服變更（S1，#95）已合併。目前 `ActuatorMgr` 與 `SepServoDriver` 都會遮掉 bit2，只保留 0x03（左 bit0 = GPIO15、右 bit1 = GPIO16），左右兩顆同時動作。錯開邏輯與參數 `sepStagger_s` 已移除。
 - **下級降落傘（DsMcu）沒有作動器**：傘塞在傘艙，由一條可斷的脆弱繩連接上級；級間分離時，脆弱繩把下級傘扯出，同時斷開。
-  - FlightMode 仍會照原本的計時發出下級開傘指令（`chuteCmdOut`）並記錄 `ChuteDsCommanded`，**這個指令沒有硬體接收端**，不控制下級傘的實際拉出。是否保留這個指令，**待 Edward 決定**。
-- **上級降落傘**：1×SG90，轉 90°，由 UsMcu 依計時器驅動（GPIO4）。舵機轉開上蓋後，彈簧頂出上級的上半部並拉出上級傘。目前 repo 還沒有上級開傘驅動元件。
+  - FlightMode 仍會照原本的計時發出下級開傘指令（`chuteCmdOut`）並記錄 `ChuteDsCommanded`。**Edward 2027-01-01 定案保留這個指令**。此指令不驅動任何硬體，下級傘是在級間分離時由脆弱繩扯出。此指令用作紀錄中的預測時間戳；回收資料後，用來比對事件發生時間與實際開傘時間大約相差多少。
+- **上級降落傘**：1×SG90，轉 90°，由 UsMcu 依計時器驅動（GPIO4）。舵機轉開上蓋後，彈簧頂出上級的上半部並拉出上級傘。目前的上級開傘驅動為 `ChuteServoDriver`（#99）；UsMcu SIL 拓樸已接到 `chuteServoDriverSim`。
 - **上級雲台已取消**，UsMcu 沒有雲台 PWM。程式裡留下的雲台相關事件名稱（`DROP_GIMBAL_DS`、`GIMBAL_US`）只是既有軟體內容，不代表定案硬體有雲台。
 - **相機**：上下級都用 XIAO ESP32S3。DsCam 在下級尾端外掛相機盒；UsCam 在上級底部相機盒，鏡頭朝下。兩台都用 I2C 與各自的飛控連線。舊的 OV7670（上級）與 ESP32-CAM／OV2640（下級）已過時，相機部署待相機組改。
 - **分離偵測**：不新增分離偵測開關，兩級都不分配分離偵測 GPIO。沿用現有分離偵測邏輯與先前算好的參數。下文的「分離開關斷」沿用軟體輸入與流程的原有稱呼。
@@ -83,7 +83,7 @@
 3. 燃盡（< −5 m/s² 持續 20 ms）→ COAST
 4. **COAST + 3 s → 下令分離（定案硬體：2×MG92B）→ SEPARATED**；分離時，脆弱繩把下級傘扯出並斷開
 5. 分離開關斷 → LS_DESCENT；**5 s 內沒斷 → SEP_FAIL**（開側傘、禁上級傘）
-6. 分離下令 + 1.1 s → 軟體發出下級開傘指令 → LS_CHUTE（下級沒有開傘作動器，這個指令沒有硬體接收端）
+6. 分離下令 + 1.1 s → 軟體發出下級開傘指令 → LS_CHUTE（Edward 2027-01-01 定案保留此指令；此指令不驅動任何硬體，下級傘在分離時由脆弱繩扯出，此指令用作紀錄中的預測時間戳）
 7. 著地接觸，或離台 50 s → LS_LANDED
 
 D12 或已驗證中止 → ABORT：立刻分離＋開傘各一次；之後開關斷 → LS_DESCENT，5 s 沒斷 → SEP_FAIL。
@@ -183,7 +183,7 @@ SSS 的上級從級間鏈路收「下級已下令分離」、下令時刻、禁�
 ## 輸出
 - `modeOut[6]`：DS 部署廣播 `ds`、US 部署廣播 `us`
 - `sepCmdOut`（mask 0x07，現行程式的三個軟體通道；定案硬體是 2×MG92B）＋`sepCommandedOut`（NV 閂鎖）
-- `chuteCmdOut`（`stage`、`side`）＋`dsChuteCommandedOut`（下級開傘指令沒有硬體接收端；`dsChuteCommandedOut` 接到 `NvFlags` 記錄）
+- `chuteCmdOut`（`stage`、`side`）＋`dsChuteCommandedOut`（下級開傘指令由 Edward 2027-01-01 定案保留，不驅動任何硬體，下級傘在分離時由脆弱繩扯出；此指令用作紀錄中的預測時間戳，供回收資料後比對實際開傘時間；`dsChuteCommandedOut` 接到 `NvFlags` 記錄）
 - 舵權 `FmOutputs.authority`（SSS `_authority`）：core 已算，Controller 目前用模式自己判斷，還沒接
 
 ## 測試

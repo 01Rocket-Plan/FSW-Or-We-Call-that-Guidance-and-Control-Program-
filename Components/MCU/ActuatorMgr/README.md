@@ -24,8 +24,8 @@ rg1kHz ─────Sched────►┘
 - 級間分離：2×MG92B，左右各一顆（0°／180°），GPIO15（左）／GPIO16（右）；分離時長臂往外轉 5～10° 釋放上級。舊的 3×MG996R 已過時。
   - FlightMode 仍送出 `sepMask=0x07`（三個軟體通道）。FlightMode 是否改成送出 0x03，**待 Edward 決定**。
   - 2×MG92B 伺服變更（S1，#95）已合併。目前 `ActuatorMgr` 與 `SepServoDriver` 都會遮掉 bit2，只保留 0x03（左 bit0 = GPIO15、右 bit1 = GPIO16），左右兩顆同時動作。錯開邏輯與參數 `sepStagger_s` 已移除。
-- **下級降落傘（DsMcu）沒有作動器**：傘塞在傘艙，由一條可斷的脆弱繩連接上級；級間分離時，脆弱繩把下級傘扯出，同時斷開。ActuatorMgr 不控制下級開傘。FlightMode 仍會發出下級開傘指令（`chuteCmdOut`／`ChuteDsCommanded`），**這個指令沒有硬體接收端**。是否保留這個指令，**待 Edward 決定**。
-- 上級降落傘用 1×SG90，由 UsMcu 依計時器驅動（GPIO4），不經過 ActuatorMgr；目前 repo 還沒有上級開傘驅動元件。
+- **下級降落傘（DsMcu）沒有作動器**：傘塞在傘艙，由一條可斷的脆弱繩連接上級；級間分離時，脆弱繩把下級傘扯出，同時斷開。ActuatorMgr 不控制下級開傘。FlightMode 仍會發出下級開傘指令（`chuteCmdOut`／`ChuteDsCommanded`）。**Edward 2027-01-01 定案保留這個指令**。此指令不驅動任何硬體，下級傘是在級間分離時由脆弱繩扯出。此指令用作紀錄中的預測時間戳；回收資料後，用來比對事件發生時間與實際開傘時間大約相差多少。
+- 上級降落傘用 1×SG90，由 UsMcu 依計時器驅動（GPIO4），不經過 ActuatorMgr；目前的上級開傘驅動為 `ChuteServoDriver`（#99）；UsMcu SIL 拓樸已接到 `chuteServoDriverSim`。
 - 上級雲台已取消。上下級相機都用 XIAO ESP32S3，透過 I2C 與各自的飛控連線；舊的 OV7670 已過時。
 - 分離偵測不新增開關，沿用現有分離偵測邏輯與先前算好的參數。
 

@@ -23,7 +23,7 @@
 | WiFi 節點 | 4 個：DsMcu、UsMcu、DsCam、UsCam（上級相機 XIAO ESP32S3 也連 WiFi） | 已採用 DsMcu .11、UsMcu .12、DsCam .13、UsCam .14（埠 4211～4214）；`WifiDriver/README.md` 已補上 UsCam；目前只有 `DsMcu` 部署接了無線下行鏈，`UsMcu`、`DsCam`、`UsCam` 的部署接線待做 |
 | 尾翼舵機 | 4×SG90（下級尾段） | SG90 ×4，一致 |
 | 級間分離 | 2×MG92B，左右各一，分離時往外轉 5～10°；控制方式照舊設定 | S1：程式已改為 2×MG92B（SEP_L／SEP_R，GPIO15／16，LEDC ch 4／5，遮罩 0x03，不錯開）；尾翼 SG90 改 GPIO4–7；LEDC 改 ESP32-S3 low-speed。`Components/MCU/FlightMode/` 的 README 已對齊 2×MG92B；程式註解仍有 MG996R ×3、錯開的過時文字，由 MCU 組另改（FlightMode 邏輯不動） |
-| 下級降落傘 | 無作動器，分離時由脆弱繩扯出 | FlightMode 仍會發下級開傘指令，沒有硬體接收端（不改 FlightMode） |
+| 下級降落傘 | 無作動器，分離時由脆弱繩扯出 | **Edward 2027-01-01 定案保留** FlightMode 的下級開傘指令；此指令不驅動任何硬體。用作紀錄中的預測時間戳，回收資料後用來比對事件發生時間與實際開傘時間大約相差多少 |
 | 上級降落傘 | 1×SG90，依計時器開傘：舵機轉開後上蓋由右下往左上翻、扯掉左邊舌片，彈簧頂出上級上半部並拉出傘；上級兩段最後靠繩子吊在一起返回 | S2：`ChuteServoDriver`（UsMcu GPIO4，LEDC ch 0）；SIL 拓樸已接 `flightMode.chuteCmdOut → chuteServoDriverSim.cmdIn` |
 | 分離偵測 | 不新增分離偵測開關；沿用現有邏輯與參數 | 不變 |
 | 感測器 | DS ICM-20948、DS BME680、US MPU6050，皆為 I2C | 一致，部分尚未接線 |
