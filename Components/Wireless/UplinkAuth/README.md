@@ -4,7 +4,7 @@
 - Base ID：`0x8300`（`docs/conventions.md` §5）
 - 狀態：完整 F´ 外殼（`UplinkAuth.fpp`／`.hpp`／`.cpp`）＋解幀／驗證／冪等中止／ACK 管線（`UplinkPipelineCore`）＋HMAC-SHA256／防重放（`UplinkAuthCore`）＋白名單查表（`whitelist/`）
 - DsMcu 接線：
-  - `linkDriver.dataOut -> uplinkAuth.dataIn`（`LINK_PHY=WIFI|LORA` 通用）
+  - `linkDriver.dataOut -> uplinkAuth.dataIn`（載體中性，預設 `LINK_PHY=WIFI`）
   - `flightMode.modeOut[2] -> uplinkAuth.modeIn`
   - `uplinkAuth.ackOut -> comQueue.comIn[1]`（`type = 0x05` ACK 走 P1 保證送達 FIFO，先於所有 P1 遙測；不動 Issue #87 凍結的 `comQueue.comIn[0]`）
 - HMAC：**deny-by-default**。雲台已取消，原本的雲台 opcode `0x0200` 已從預設 HMAC 豁免表與 `WhitelistSimTable` 白名單移除。預設豁免表為空，**全部上行指令一律需要 HMAC**；沒有 HMAC 或 HMAC 錯誤的指令會被拒絕，不執行、不回 ACK。`0x0200` 即使帶正確 HMAC，也會被白名單當成未知 opcode 拒絕。通用的豁免表機制（C++ 介面）仍保留，但 UplinkAuth 元件不會加入任何豁免。

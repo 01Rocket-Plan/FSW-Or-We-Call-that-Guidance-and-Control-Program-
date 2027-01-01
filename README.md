@@ -19,7 +19,7 @@
 |---|---|---|
 | 箭體 | 外徑 90 mm（OD90）、內徑 80 mm（ID80），長 1.1 m；發動機 CTI Pro24-3G 外殼、74F85 藥柱 | 已完整標示 OD90／ID80；本 README 原本寫的 Ø80 是內徑 |
 | DS／US 飛控 MCU | 都用 ESP32-S3（ESP32-S3-DevKitC-1-N8R8；正式硬體為自製 PCB，模組 ESP32-S3-WROOM-1-N8R8） | 只有 Linux SIL，ESP32 版未做 |
-| 箭地鏈路 | **WiFi 主鏈**（地面 AP＋固定 IP STA、UDP）；LoRa **全面棄用**；BLE 保留為現有備用選項。日後若需要長距離鏈路，優先考慮藍牙或 nRF（法規考量） | `LINK_PHY` 預設 `WIFI`；LoRa 驅動與 `LINK_PHY=LORA` 程式尚在，**待無線組另開 PR 移除** |
+| 箭地鏈路 | **WiFi 主鏈**（地面 AP＋固定 IP STA、UDP）；LoRa **已全面移除**；BLE 保留為現有備用選項。日後若需要長距離鏈路，優先考慮藍牙或 nRF（法規考量） | `LINK_PHY` 預設 `WIFI`；原 LoRa 驅動（`RfDriver`/`RfDriverSim`）與 `LINK_PHY=LORA` 已移除，共用核心拆為 `LinkDriverCore` |
 | WiFi 節點 | 4 個：DsMcu、UsMcu、DsCam、UsCam（上級相機 XIAO ESP32S3 也連 WiFi） | 已採用 DsMcu .11、UsMcu .12、DsCam .13、UsCam .14（埠 4211～4214）；`WifiDriver/README.md` 已補上 UsCam；目前只有 `DsMcu` 部署接了無線下行鏈，`UsMcu`、`DsCam`、`UsCam` 的部署接線待做 |
 | 尾翼舵機 | 4×SG90（下級尾段） | SG90 ×4，一致 |
 | 級間分離 | 2×MG92B，左右各一，分離時往外轉 5～10°；控制方式照舊設定 | S1：程式已改為 2×MG92B（SEP_L／SEP_R，GPIO15／16，LEDC ch 4／5，遮罩 0x03，不錯開）；尾翼 SG90 改 GPIO4–7；LEDC 改 ESP32-S3 low-speed。`Components/MCU/FlightMode/` 的 README 已對齊 2×MG92B；程式註解仍有 MG996R ×3、錯開的過時文字，由 MCU 組另改（FlightMode 邏輯不動） |
@@ -57,7 +57,7 @@
 
 | 部署 | 1 kHz | 100 Hz | 1 Hz | 看哪裡 |
 |---|---|---|---|---|
-| DsMcu | silImuFeed → estimator → flightMode → controller → actuatorMgr → platform（照資料流排） | baroDriverSim → tlmSend → comQueue → rfDriverSim（無線下行鏈）→ gnssDriver | F´ 標準服務（CdhCore.tlmSend、fileDownlink、ComCcsds.comQueue、cmdDisp、health…） | [`topology.fpp`](Deployments/DsMcu/Top/topology.fpp#L77)、[`DsMcuTopology.cpp`](Deployments/DsMcu/Top/DsMcuTopology.cpp#L13) |
+| DsMcu | silImuFeed → estimator → flightMode → controller → actuatorMgr → platform（照資料流排） | baroDriverSim → tlmSend → comQueue → linkDriver（WifiDriverSim，無線下行鏈）→ gnssDriver | F´ 標準服務（CdhCore.tlmSend、fileDownlink、ComCcsds.comQueue、cmdDisp、health…） | [`topology.fpp`](Deployments/DsMcu/Top/topology.fpp#L76)、[`DsMcuTopology.cpp`](Deployments/DsMcu/Top/DsMcuTopology.cpp#L11) |
 | UsMcu | flightMode → chuteServoDriverSim → platform | usMpu6050 → sdLogger → gnssDriver | F´ 標準服務、usDht22 | [`topology.fpp`](Deployments/UsMcu/Top/topology.fpp#L63) |
 | PadMcu | padController | — | F´ 標準服務 | [`topology.fpp`](Deployments/PadMcu/Top/topology.fpp#L59) |
 | DsCam | — | dsCam.sched100Hz、sdLogger | dsCam.sched1Hz、F´ 標準服務 | [`topology.fpp`](Deployments/DsCam/Top/topology.fpp#L59) |
@@ -104,12 +104,12 @@
 | 下行優先級 P0～P4 | [`ComQueue/README.md` 分層表](Components/Wireless/ComQueue/README.md)、[`ComQueueCore.hpp` `ComPriority`](Components/Wireless/ComQueue/ComQueueCore.hpp#L14)、[`ComQueueCore.cpp`](Components/Wireless/ComQueue/ComQueueCore.cpp) | 同層先進先出、跨層嚴格優先、滿了丟新幀並計數 |
 | 遙測取樣 → 封包 | [`Components/Wireless/TlmSend/`](Components/Wireless/TlmSend/README.md) | 每 APID 的 `rateDiv` |
 | 空中幀格式 | [`Components/Wireless/Framer/`](Components/Wireless/Framer/README.md) | 同步字、長度、標頭、CRC-32；單幀最大酬載 225 B |
-| LoRa 射頻驅動（收發；LoRa 已全面棄用，程式待另開 PR 移除；主鏈是 WiFi） | [`RfDriverCore.hpp`](Components/Wireless/RfDriver/RfDriverCore.hpp)（接收 `stepRx()`）、[`RfDriverSim/`](Components/Wireless/RfDriverSim/README.md) | TX 照 LoRa 空中時間才算送完（Core 與 Sim 共用 [`LoraTimeOnAir.cpp`](Components/Wireless/RfDriver/LoraTimeOnAir.cpp)；SF7／125 kHz／4:5） |
-| 藍牙備用傳輸（BLE，ESP32／STM32WB55） | [`Components/Wireless/BleDriver/`](Components/Wireless/BleDriver/README.md)（[`BleLinkCore.hpp`](Components/Wireless/BleDriver/BleLinkCore.hpp)）、[`BleDriverSim/`](Components/Wireless/BleDriverSim/README.md) | 共用 `RfDriverCore`；切片／重組、掉線丟幀；TX 完成由 BleLinkCore 回報，不用 LoRa 空中時間；未放進部署拓樸 |
+| 載體中性鏈路驅動共用核心（`LinkDriverCore`） | [`Components/Wireless/LinkDriverCore/`](Components/Wireless/LinkDriverCore/README.md)（[`LinkDriverCore.hpp`](Components/Wireless/LinkDriverCore/LinkDriverCore.hpp)） | 從已移除的 LoRa `RfDriver`（0x8400）／`RfDriverSim`（0x8480，已退役不重用）拆出，供 WiFi 與 BLE 共用（握手、TX 逾時、512 B 上行接收） |
+| 藍牙備用傳輸（BLE，ESP32／STM32WB55） | [`Components/Wireless/BleDriver/`](Components/Wireless/BleDriver/README.md)（[`BleLinkCore.hpp`](Components/Wireless/BleDriver/BleLinkCore.hpp)）、[`BleDriverSim/`](Components/Wireless/BleDriverSim/README.md) | 共用 `LinkDriverCore`；切片／重組、掉線丟幀；TX 完成由 BleLinkCore 回報；未放進部署拓樸（`BleDriverSim` 尚無 F´ 外殼） |
 | 上行指令驗證、防重放、白名單 | [`Components/Wireless/UplinkAuth/`](Components/Wireless/UplinkAuth/README.md)、[`whitelist/WhitelistGate.hpp`](Components/Wireless/UplinkAuth/whitelist/WhitelistGate.hpp) | ABORT 等上行指令要先過驗證，才會進 FlightMode（`abortValid`） |
 | 地面站接收端：缺口／失聯判斷 | [`tools/GDS/LinkLossView.hpp`](tools/GDS/LinkLossView.hpp)、[`README`](tools/GDS/README.md) | 依 `seq` 算缺口；超過 `lossOfSignal_s`（預設 3 s）沒收到合法幀就標 LOS |
 
-注意：DsMcu 的自家無線**下行**鏈 `tlmSend → comQueue → framer → rfDriverSim` 已接在 rg100Hz（[`topology.fpp` 的 WirelessDownlink](Deployments/DsMcu/Top/topology.fpp#L140)）；**上行**（UplinkAuth）與 P0 事件來源**仍未接線**。目前五份 SIL 部署的上下行是 F´ 標準的 `ComCcsds` 子拓樸，經 `Drv.TcpClient`（`comDriver`）連 F´ GDS，見各部署 `topology.fpp` 的 `connections Communications`。程式裡沒有獨立的「地面接收時間窗」排程；跟接收時限有關的是 `lossOfSignal_s`（地面工具）、`groundLinkTimeout_s`／`umbilicalTimeout_s`（發射台）。
+注意：DsMcu 的自家無線**下行**鏈 `tlmSend → comQueue → framer → linkDriver`（預設 `WifiDriverSim`）與**上行** `linkDriver.dataOut → uplinkAuth.dataIn` 已接在 rg100Hz（[`topology.fpp`](Deployments/DsMcu/Top/topology.fpp#L140)）；P0 事件來源（Issue #87）與 `onAbort → FlightMode` **仍未接線**。目前五份 SIL 部署的上下行是 F´ 標準的 `ComCcsds` 子拓樸，經 `Drv.TcpClient`（`comDriver`）連 F´ GDS，見各部署 `topology.fpp` 的 `connections Communications`。程式裡沒有獨立的「地面接收時間窗」排程；跟接收時限有關的是 `lossOfSignal_s`（地面工具）、`groundLinkTimeout_s`／`umbilicalTimeout_s`（發射台）。
 
 ### 感測、GNSS、相機、紀錄、電源
 | 看什麼 | 路徑 | 說明 |

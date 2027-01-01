@@ -1,8 +1,8 @@
 module Components {
 
   @ Framer：§2 空中幀組幀；Base ID 0x8100；被動元件
-  @ 射頻型號：LoRa Ra-02（433 MHz），晶片 Semtech SX1278
-  @ frameMax_B 預設 255＝SX1278 單包酬載上限（FIFO 256 B，但 RegPayloadLength 為 8 bit，最大 255）
+  @ 載體中性組幀器（WiFi 主鏈／BLE 備用通用）
+  @ frameMax_B 預設 255 B（沿用既有合約預設值，可由參數調整）
   passive component Framer {
 
     sync input port comIn: Svc.ComDataWithContext
@@ -20,7 +20,7 @@ module Components {
     command reg port cmdRegOut
     command resp port cmdResponseOut
 
-    @ 單幀上限（bytes）；預設 255＝LoRa Ra-02／SX1278 單包上限
+    @ 單幀上限（bytes）；預設 255
     param frameMax_B: U32 default 255
 
     telemetry FramesBuilt: U32
