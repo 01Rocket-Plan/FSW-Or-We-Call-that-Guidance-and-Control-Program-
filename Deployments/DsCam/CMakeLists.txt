@@ -1,4 +1,4 @@
-# DsCamDeployment — 下級相機獨立板（ESP32-CAM）。本版是 Linux SIL（F´ v4.4.1）；ESP32 版跟 MCU 組 ESP32 平台 PR 一起。
+# DsCamDeployment — 下級相機獨立板（XIAO ESP32S3）。本版是 Linux SIL（F´ v4.4.1）；ESP32 版跟 MCU 組 ESP32 平台 PR 一起。
 add_fprime_subdirectory("${CMAKE_CURRENT_LIST_DIR}/Top/")
 
 register_fprime_deployment(

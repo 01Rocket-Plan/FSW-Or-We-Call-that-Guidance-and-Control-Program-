@@ -1,6 +1,5 @@
 #include "Components/Wireless/TlmSend/TlmSendCore.hpp"
 #include "Components/Wireless/TlmSend/CorePackCodec.hpp"
-#include "Components/Wireless/RfDriver/LoraTimeOnAir.hpp"
 #include <cassert>
 #include <cmath>
 #include <limits>
@@ -383,21 +382,6 @@ void test_rate_div_zero_disables() {
   assert(sink.pkts.size() == before);
 }
 
-void test_airtime_ticks() {
-  // SF7／125 kHz／4:5、前導 8、顯式標頭、CRC 開；tick 10 ms
-  LoraModemConfig cfg;
-  cfg.sf = 7;
-  cfg.bw_Hz = 125000;
-  cfg.cr = 1;
-  cfg.preambleLen = 8;
-  cfg.explicitHeader = true;
-  cfg.crcOn = true;
-  cfg.ldro = LoraLdro::AUTO;
-  // CorePack 空中幀 ＝ 26＋18＋4 ＝ 48 B → 10 拍
-  assert(loraAirtimeTicks(cfg, 48, 10000) == 10u);
-  // GPS 空中幀 ＝ 26＋16＋4 ＝ 46 B → 10 拍
-  assert(loraAirtimeTicks(cfg, 46, 10000) == 10u);
-}
 
 }  // namespace
 
@@ -552,14 +536,13 @@ static int TlmSendLegacyMain() {
   test_corepack_codec_clamp();
   test_gps_codec_roundtrip();
   test_rate_div_zero_disables();
-  test_airtime_ticks();
   test_review_nan_quat();
   test_review_nan_quat_bytes();
   test_review_rate_reload_keeps_disable();
   test_usmcu_profile_source_and_rates();
   test_gps_from_rad_and_meters();
   test_gps_from_rad_and_meters_nan_and_clamp();
-  std::printf("TlmSendHostTest: all 21 tests passed\n");
+  std::printf("TlmSendHostTest: all 20 tests passed\n");
   return 0;
 }
 

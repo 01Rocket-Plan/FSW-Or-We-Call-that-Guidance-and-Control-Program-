@@ -156,7 +156,7 @@ module DsMcu {
 
     # ------------------------------------------------------------ 無線上行鏈與中止 ACK 回傳
     connections WirelessUplink {
-      # 鏈路驅動（LINK_PHY=WIFI|LORA 通用）上行原始幀 → UplinkAuth 解幀＋HMAC＋防重放＋白名單
+      # 鏈路驅動（載體中性，預設 LINK_PHY=WIFI）上行原始幀 → UplinkAuth 解幀＋HMAC＋防重放＋白名單
       linkDriver.dataOut -> uplinkAuth.dataIn
       # 即時飛行模式 → UplinkAuth（白名單模式檢查用）
       flightMode.modeOut[2] -> uplinkAuth.modeIn

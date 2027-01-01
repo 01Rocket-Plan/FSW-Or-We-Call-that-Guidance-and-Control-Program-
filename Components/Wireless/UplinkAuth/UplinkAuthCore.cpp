@@ -93,7 +93,8 @@ AuthStatus UplinkAuthCore::accept(std::uint32_t cmdCounter, std::uint16_t opcode
         return AuthStatus::BadInput;
     }
 
-    // HMAC-exempt opcodes (gimbal only by default) use their OWN RAM-only counter.
+    // The default exemption table is empty. Explicitly configured HMAC-exempt
+    // opcodes use their OWN RAM-only counter.
     // They must never touch the signed counter: an unsigned packet carrying a huge
     // counter would otherwise push m_lastCmdCounter up and lock out every later
     // signed command (abort included). The exempt counter is not persisted

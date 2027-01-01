@@ -1,13 +1,13 @@
 // ======================================================================
 // \title  WifiDriverSim.cpp
-// \brief  WiFi 傳輸 Sim F´ 外殼：每拍 WifiHalSim.advance() → WifiLinkCore.service() → RfDriverCore.tick()。
+// \brief  WiFi 傳輸 Sim F´ 外殼：每拍 WifiHalSim.advance() → WifiLinkCore.service() → LinkDriverCore.tick()。
 // ======================================================================
 #include "Components/Wireless/WifiDriverSim/WifiDriverSim.hpp"
 
 #include <cstring>
 #include <new>
 
-#include "Components/Wireless/RfDriver/RfDriverCore.hpp"
+#include "Components/Wireless/LinkDriverCore/LinkDriverCore.hpp"
 #include "Components/Wireless/WifiDriver/WifiCredStore.hpp"
 #include "Components/Wireless/WifiDriver/WifiLinkCore.hpp"
 #include "Components/Wireless/WifiDriverSim/WifiHalSim.hpp"
@@ -35,7 +35,7 @@ class SimWifiCredStore final : public IWifiCredStore {
 };
 }  // namespace
 
-class WifiDriverSimImpl final : public IRfSink, public IRfTxQueue {
+class WifiDriverSimImpl final : public ILinkSink, public ILinkTxQueue {
  public:
   static constexpr U32 kTxQueueDepth = 4;
 
@@ -51,7 +51,7 @@ class WifiDriverSimImpl final : public IRfSink, public IRfTxQueue {
         m_txCount(0),
         m_queueDrops(0),
         m_rxBuf{} {
-    // WiFi 不用 LoRa 空中時間：UDP 送出成功才算送完
+    // 非同步 TX 完成來源：UDP 送出成功才算送完
     m_core.setTxDoneSource(&m_link);
     // SIL 預設視為已連上地面 AP 且對端可用（可由測試 API 或 sim 參數注入斷線）
     m_hal.setAssociated(true);
@@ -99,8 +99,8 @@ class WifiDriverSimImpl final : public IRfSink, public IRfTxQueue {
     }
   }
 
-  void onEvent(RfEvent ev, uint32_t detail) override {
-    if (ev == RfEvent::FAULT) {
+  void onEvent(LinkEvent ev, uint32_t detail) override {
+    if (ev == LinkEvent::FAULT) {
       m_owner.log_WARNING_HI_RfFault(detail);
     }
   }
@@ -129,7 +129,7 @@ class WifiDriverSimImpl final : public IRfSink, public IRfTxQueue {
   WifiHalSim m_hal;
   SimWifiCredStore m_creds;
   WifiLinkCore m_link;
-  RfDriverCore m_core;
+  LinkDriverCore m_core;
 
   U8 m_txFrames[kTxQueueDepth][kWifiMaxFrame];
   U32 m_txLens[kTxQueueDepth];
@@ -231,7 +231,7 @@ void WifiDriverSim::loadParams() {
   rc.maxBackoff_ms = this->paramGet_reconnectMaxMs(v);
   im.m_link.configureReconnect(rc);
 
-  RfParams p;
+  LinkParams p;
   p.txTimeout_s = this->paramGet_txTimeout_s(v);
   p.initDeadline_s = this->paramGet_initDeadline_s(v);
   p.selftestDeadline_s = this->paramGet_selftestDeadline_s(v);

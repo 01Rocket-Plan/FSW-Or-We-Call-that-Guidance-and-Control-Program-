@@ -1,13 +1,13 @@
 // ======================================================================
 // \title  WifiLinkCore.hpp
 // \author 無線組（Viktor）
-// \brief  WiFi 傳輸層核心：把 RfDriverCore 的 IRfBus（整幀寫／逐包讀）接到 UDP。
+// \brief  WiFi 傳輸層核心：把 LinkDriverCore 的 ILinkBus（整幀寫／逐包讀）接到 UDP。
 //
 //   100 m 任務主鏈（2026-12-18 決定）：地面站當 WiFi AP（預設 192.168.4.1），
 //   箭上與相機 ESP32 當 STA（固定靜態 IP、各自送往地面不同 UDP 埠）。
 //   備用 MCU STM32WB55CGU6 沒有 WiFi，型號 UNSUPPORTED 時 init 失敗。
 //   上層（Framer／ComQueue／既有上行路徑）維持不變：
-//     ComQueue → Framer 幀 → RfDriverCore（共用）→ WifiLinkCore（本檔）
+//     ComQueue → Framer 幀 → LinkDriverCore（共用）→ WifiLinkCore（本檔）
 //       → IWifiHal → 平台 WiFi 堆疊（ESP-IDF esp_wifi + lwIP UDP）
 //
 //   承載與邊界：一個 UDP 資料報恰好一幀，不加私有切片頭（幀上限 512 B；正式
@@ -16,7 +16,7 @@
 //   並計入 rxOverflowDrops，不破壞既有排隊資料報。
 //
 //   掉線與重連（下行不重傳、丟了計數、永不阻塞控制迴圈）：
-//     - 沒有關聯／沒有對端 → writeFrame 回 0，RfDriverCore 記 TX_FAIL，
+//     - 沒有關聯／沒有對端 → writeFrame 回 0，LinkDriverCore 記 TX_FAIL，
 //       本層另記 noLinkDrops。不阻塞、不排隊等重連。
 //     - STA 斷線由 WifiReconnectLogic 依指數退避呼叫 IWifiHal::requestReconnect()
 //       （非阻塞）；只有 requestReconnect() 回傳 true 時才遞增重連次數並推進退避。
@@ -24,7 +24,7 @@
 //       未送完前新幀回 0（忙，丟，計 busyDrops）。外殼 popFrame 先看 txPending()。
 //     - 關聯中斷 → 送到一半的幀丟掉並通知 Core（takeTxAborted）；不跨關聯拼接。
 //     - ready()＝協定堆疊活著（不是「已關聯」）：未關聯是常態，不能讓
-//       RfDriverCore 因此進 FAULT。
+//       LinkDriverCore 因此進 FAULT。
 //
 //   安全：SSID／密碼只從 IWifiCredStore（NVS／外部設定或測試假值）載入；
 //   不支援無密碼 Open WiFi（空密碼一律拒絕）。密碼不寫進日誌、事件或遙測。
@@ -36,14 +36,14 @@
 
 #include <cstdint>
 
-#include "Components/Wireless/RfDriver/RfDriverCore.hpp"
+#include "Components/Wireless/LinkDriverCore/LinkDriverCore.hpp"
 #include "Components/Wireless/WifiDriver/IWifiHal.hpp"
 #include "Components/Wireless/WifiDriver/WifiCredStore.hpp"
 #include "Components/Wireless/WifiDriver/WifiReconnectLogic.hpp"
 
 namespace Components {
 
-//! 一幀最大長度（與 RfDriverCore 的 m_frameBuf 一致）
+//! 一幀最大長度（與 LinkDriverCore 的 m_frameBuf 一致）
 constexpr uint32_t kWifiMaxFrame = 512u;
 //! ESP32 WiFi TX 功率合理範圍（dBm）；HAL 可視板級限制再夾
 constexpr int8_t kWifiTxPowerMinEsp32_dBm = 8;
@@ -60,9 +60,9 @@ WifiRadioConfig clampWifiConfig(const WifiRadioConfig& in);
 //!   - 若 gatewayIp != 0：不得等於 staticIp、必須與 staticIp 同子網、且不得為網段或廣播位址
 bool isValidStaticIpConfig(uint32_t staticIp, uint32_t subnetMask, uint32_t gatewayIp);
 
-//! 同時是 RfDriverCore 的 IRfTxDoneSource：WiFi 不套 LoRa 空中時間，
+//! 同時是 LinkDriverCore 的 ILinkTxDoneSource：
 //! UDP 送出成功即視為 TxDone。
-class WifiLinkCore final : public IRfBus, public IRfTxDoneSource {
+class WifiLinkCore final : public ILinkBus, public ILinkTxDoneSource {
  public:
   //! RX 固定資料報槽數（每槽上限 kWifiMaxFrame，零堆積配置、逐包保邊界）
   static constexpr uint32_t kRxSlotCount = 4u;
@@ -75,7 +75,7 @@ class WifiLinkCore final : public IRfBus, public IRfTxDoneSource {
   void configureReconnect(const WifiReconnectConfig& cfg) { m_reconnect.configure(cfg); }
   const WifiReconnectLogic& reconnectLogic() const { return m_reconnect; }
 
-  // ---- IRfBus（RfDriverCore 呼叫）
+  // ---- ILinkBus（LinkDriverCore 呼叫）
   bool init() override;
   int32_t writeFrame(const uint8_t* data, uint32_t len) override;
   //! 每次最多彈出一包完整 UDP 資料報；不合併多包。若該包長度 > maxLen 則安全丟棄並計數。
@@ -83,13 +83,12 @@ class WifiLinkCore final : public IRfBus, public IRfTxDoneSource {
   bool selftestLoopback() override;
   bool ready() override;
 
-  // ---- IRfTxDoneSource
+  // ---- ILinkTxDoneSource
   bool takeTxDone() override;
   bool takeTxAborted() override;
   void abortTx() override;
-  bool usesLoraAirtime() const override { return false; }
 
-  //! 每拍呼叫一次（外殼在 RfDriverCore.tick 之前）：追蹤關聯變化、續送、收包。
+  //! 每拍呼叫一次（外殼在 LinkDriverCore.tick 之前）：追蹤關聯變化、續送、收包。
   //! 不傳時間版本（相容舊呼叫端）：不驅動退避計時器。
   void service();
   //! 傳入單調毫秒時間版本：STA 未關聯時依指數退避發起非阻塞重連。

@@ -33,12 +33,12 @@ static int legacyMain() {
   CHECK(esp32CamCmdResult(core.powerOn()) == Esp32CamCmdResult::OK);
   CHECK(esp32CamCmdResult(core.captureStart()) == Esp32CamCmdResult::EXECUTION_ERROR);
 
-  std::printf("W3) defaults N/M/I2C clock + placeholder pins\n");
+  std::printf("W3) defaults N/M/I2C clock + XIAO-side CamLink pins\n");
   CHECK(core.i2cClockHz() == 400000u);
   CHECK(Esp32CamCore::kDefaultMissLimit == 3);
   CHECK(Esp32CamCore::kDefaultFrameLimit == 20);
-  CHECK(CamI2cConfig::kPinSdaPlaceholder == 0xFF);
-  CHECK(CamI2cConfig::kPinSclPlaceholder == 0xFF);
+  CHECK(CamI2cConfig::kXiaoPinSda == 5);
+  CHECK(CamI2cConfig::kXiaoPinScl == 6);
 
   std::printf("W4) CamStatus.camState field (not reserved 'state')\n");
   CamStatus s = core.status();

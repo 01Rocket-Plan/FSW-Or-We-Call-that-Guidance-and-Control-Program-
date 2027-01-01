@@ -3,28 +3,28 @@
 // \author 無線組（Viktor）
 // \brief  WiFi 傳輸驅動 F´ 外殼（100 m 任務主鏈，Base ID 0x8900）。
 //
-//   邏輯全在 Core：RfDriverCore（握手／TX 逾時／FAULT，與 LoRa 共用）
+//   邏輯全在 Core：LinkDriverCore（握手／TX 逾時／FAULT，與 BLE 共用）
 //   ＋WifiLinkCore（UDP 一幀一包／掉線／非阻塞重連退避）。本檔只搬資料。
 //
 //   HAL：拓樸在 start 前呼叫 setHal() 接平台實作（ESP-IDF esp_wifi＋lwIP UDP）；
 //   沒接時用內建的「空 HAL」（stackStart 回 false）→ INIT 失敗 → FAULT。
 //   憑證：setCredStore()；沒接時用空憑證 → INIT 失敗 → FAULT。
 //
-//   與 RfDriver／BleDriver 相同的已知限制：埠集合沒有 dataReturnOut，dataIn
+//   與 BleDriver 相同的已知限制：埠集合沒有 dataReturnOut，dataIn
 //   的 Fw::Buffer 由本元件同步複製、不歸還。dataIn 與 run 必須掛在同一個
 //   rate group（被動元件、佇列無鎖）。
 // ======================================================================
 #ifndef COMPONENTS_WIRELESS_WIFIDRIVER_HPP
 #define COMPONENTS_WIRELESS_WIFIDRIVER_HPP
 
-#include "Components/Wireless/RfDriver/RfDriverCore.hpp"
+#include "Components/Wireless/LinkDriverCore/LinkDriverCore.hpp"
 #include "Components/Wireless/WifiDriver/WifiCredStore.hpp"
 #include "Components/Wireless/WifiDriver/WifiDriverComponentAc.hpp"
 #include "Components/Wireless/WifiDriver/WifiLinkCore.hpp"
 
 namespace Components {
 
-class WifiDriver final : public WifiDriverComponentBase, private IRfSink, private IRfTxQueue {
+class WifiDriver final : public WifiDriverComponentBase, private ILinkSink, private ILinkTxQueue {
  public:
   explicit WifiDriver(const char* compName);
   ~WifiDriver() override = default;
@@ -72,7 +72,7 @@ class WifiDriver final : public WifiDriverComponentBase, private IRfSink, privat
   void loadParams();
 
   void onStateChange(DrvState from, DrvState to) override;
-  void onEvent(RfEvent ev, uint32_t detail) override;
+  void onEvent(LinkEvent ev, uint32_t detail) override;
   void onUplink(const uint8_t* data, uint32_t len) override;
   void onComStatus(bool ready) override;
 
@@ -84,7 +84,7 @@ class WifiDriver final : public WifiDriverComponentBase, private IRfSink, privat
   HalRef m_halRef;
   CredRef m_credRef;
   WifiLinkCore m_link;
-  RfDriverCore m_core;
+  LinkDriverCore m_core;
   bool m_started;
   bool m_paramsLoaded;
   bool m_lastLinkUp;

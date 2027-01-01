@@ -16,9 +16,63 @@ Esp32CamCore::Esp32CamCore() {
   m_i2c.clockHz = kDefaultI2cClockHz;
 }
 
+void Esp32CamCore::applyRecoverAuto() {
+  if (m_recoverAuto) {
+    m_recoverEnabled = (m_role == CamRole::US_CAM);
+  }
+}
+
+void Esp32CamCore::setFaultRecover(bool enabled, uint32_t k, uint32_t r) {
+  m_recoverAuto = false;
+  m_recoverEnabled = enabled;
+  m_recoverK = k;
+  m_recoverR = r;
+}
+
+void Esp32CamCore::setFaultRecoverAuto(uint32_t k, uint32_t r) {
+  m_recoverAuto = true;
+  m_recoverK = k;
+  m_recoverR = r;
+  applyRecoverAuto();
+}
+
+void Esp32CamCore::stepFaultRecover() {
+  // 同舊 Ov7670Core::stepFault：只在 1 Hz tick 計算
+  if (m_recoverLatched) {
+    return;
+  }
+  const uint32_t K = (m_recoverK == 0u) ? 1u : m_recoverK;
+  const uint32_t R = m_recoverR;
+  ++m_faultTicks;
+  if (m_faultTicks < K) {
+    return;
+  }
+  m_faultTicks = 0;
+  if (m_recoverAttempts >= R) {
+    m_recoverLatched = true;
+    return;
+  }
+  ++m_recoverAttempts;
+  if (m_sink != nullptr) {
+    m_sink->onRecoverAttempt(m_recoverAttempts, R);
+  }
+  // 同舊 beginInitHandshake：清 fault、停止擷取、回 INIT（下一個 1 Hz tick 進 SELFTEST）
+  m_fault = CamFault::NONE;
+  m_captureOn = false;
+  m_missCount = 0;
+  m_noFrameTicks = 0;
+  m_selftestMsgSeen = false;
+  m_selftestFrameSeen = false;
+  enter(CamState::INIT);
+  // 同舊 OV7670：每次 INIT 都重新讀晶片 ID。重試回到 INIT 時再偵測一次感測器；
+  // PID 不認得 → FAULT／ID_MISMATCH（不會帶著 detectedSensorValid=0 進 READY）。
+  detectSensor();
+}
+
 void Esp32CamCore::configure(CamModel model, CamRole role, uint8_t missLimit, uint32_t frameLimit) {
   m_model = model;
   m_role = role;
+  applyRecoverAuto();
   m_missLimit = (missLimit == 0) ? kDefaultMissLimit : missLimit;
   m_frameLimit = (frameLimit == 0) ? kDefaultFrameLimit : frameLimit;
 }
@@ -33,6 +87,12 @@ void Esp32CamCore::enter(CamState s) {
   }
   CamState from = m_state;
   m_state = s;
+  if (s == CamState::READY) {
+    // 同舊 Ov7670Core：自檢通過進 READY 時，重試次數與鎖定歸零
+    m_recoverAttempts = 0;
+    m_recoverLatched = false;
+    m_faultTicks = 0;
+  }
   if (m_sink != nullptr) {
     m_sink->onStateChange(from, s);
   }
@@ -51,6 +111,7 @@ void Esp32CamCore::enterFault(CamFault f, uint32_t detail) {
   }
   m_fault = f;
   m_captureOn = false;
+  m_faultTicks = 0;
   enter(CamState::FAULT);
   if (m_sink != nullptr) {
     m_sink->onFault(f, detail);
@@ -59,6 +120,35 @@ void Esp32CamCore::enterFault(CamFault f, uint32_t detail) {
 
 CamStatus Esp32CamCore::status() const {
   return CamStatus(m_state, m_fault, m_recFrameCount, m_model, m_role);
+}
+
+void Esp32CamCore::detectSensor() {
+  // 開機感測器偵測：讀 PID → 對照 OV2640／OV3660。成功發一次事件；失敗走既有 fault 路徑（ID_MISMATCH）。
+  m_sensorValid = false;
+  if (m_probe == nullptr) {
+    return;
+  }
+  const uint16_t pid = m_probe->readSensorPid();
+  m_sensorPid = pid;
+  CamSensor s = CamSensor::OV2640;
+  if (!CamSensorDetect::sensorFromPid(pid, s)) {
+    enterFault(CamFault::ID_MISMATCH, pid);
+    return;
+  }
+  m_sensor = s;
+  m_sensorValid = true;
+  if (m_sink != nullptr) {
+    m_sink->onSensorDetected(s, pid);
+  }
+}
+
+void Esp32CamCore::stop() {
+  m_captureOn = false;
+  m_missCount = 0;
+  m_noFrameTicks = 0;
+  m_selftestMsgSeen = false;
+  m_selftestFrameSeen = false;
+  enter(CamState::OFF);
 }
 
 bool Esp32CamCore::powerOn() {
@@ -72,6 +162,7 @@ bool Esp32CamCore::powerOn() {
   m_selftestFrameSeen = false;
   m_captureOn = false;
   enter(CamState::INIT);
+  detectSensor();
   return true;
 }
 
@@ -85,6 +176,9 @@ bool Esp32CamCore::reset() {
   m_selftestMsgSeen = false;
   m_selftestFrameSeen = false;
   m_captureOn = false;
+  m_faultTicks = 0;
+  m_recoverAttempts = 0;
+  m_recoverLatched = false;
   enter(CamState::OFF);
   return true;
 }
@@ -228,6 +322,10 @@ void Esp32CamCore::tick1Hz() {
     case CamState::READY:
       break;
     case CamState::FAULT:
+      // ID_MISMATCH 不自動重試：感測器不認得，重試也不會變好；停在 FAULT，等 RESET 或 STOP 再 POWER_ON。
+      if (m_recoverEnabled && m_fault != CamFault::ID_MISMATCH) {
+        stepFaultRecover();
+      }
       break;
   }
 }

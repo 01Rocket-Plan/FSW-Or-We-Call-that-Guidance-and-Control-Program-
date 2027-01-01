@@ -72,7 +72,7 @@ F´ 標準 0x0100–0x0800（同 DsMcu）。子拓樸 CdhCore／ComCcsds／FileH
 ## 與待合入 PR 對齊（#98、#109、#101）
 - **PR #98（GNSS，`Gnss/esp32s3-pinmap`）**：`rg100Hz.RateGroupMemberOut[2]` 刻意空出保留給 `gnssDriver.schedIn`，無線下行從 `[3..5]` 接起，確保同拍先更新 GNSS 再由 `tlmSend.run` 取樣；`TlmSend` 已新增 `gnssIn: RocketTypes.GnssData`，PR #98 合入後只需在 `GnssChain` 或 `WirelessDownlink` 補一行 `gnssDriver.fixOut[0] -> tlmSend.gnssIn`。
 - **PR #109（斷線分離，`MCU/us-breakwire-separation`）**：不碰 `rg1kHz`、`UsChain`、`UsRecord` 與 `FlightMode`；Base ID `0x8000–0x8200`、`0x8980` 與 `usBreakwire`（`0x1480`）完全不重疊。
-- **PR #101（移除 LoRa，`Wireless/remove-lora`）**：`UsMcu/Top/CMakeLists.txt` 不引用 `RfDriverSim`，`LINK_PHY=LORA` 直接報錯擋下（LoRa 已全面棄用）。
+- **PR #101（移除 LoRa，`Wireless/remove-lora`，已合入 main）**：`UsMcu` 的 `linkDriver` 是 `WifiDriverSim`，與 `DsMcu` 一樣使用 #101 拆出的共用 `LinkDriverCore`。`UsMcu/Top/CMakeLists.txt` 不引用已移除的 `RfDriverSim`，`LINK_PHY=LORA` 直接報錯擋下（LoRa 已全面棄用）。
 
 ## SIL 實跑結果（3 s）
 ```

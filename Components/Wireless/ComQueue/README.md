@@ -2,7 +2,7 @@
 
 - 負責：無線組（子Bot1）
 - Base ID：`0x8200`
-- 範圍：P0..P4 下行優先佇列；`buffOut → framer`；`comStatusIn ← linkDriver`（與載體無關，WiFi／LoRa／BLE 通用）
+- 範圍：P0..P4 下行優先佇列；`buffOut → framer`；`comStatusIn ← linkDriver`（與載體無關，WiFi／BLE 通用）
 - **passive**＋**guarded** `comIn[5]`（多 rate group 入列，元件 mutex）；`run`＝sync，僅 Core 0 rg100Hz
 - 每 `run` 最多 `maxPktsPerRun`（預設 4，≥1）幀；不一次排空
 - Viktor：若 rg 預算爆掉再改 active
