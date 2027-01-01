@@ -1,15 +1,13 @@
-// CamTiming：下級相機 DsCam（ESP32-CAM 模組，內建感測器 OV2640，640×480）時序模型與預設參數。
-// 相機型號（首席 2026-11-18 確認，不要混用）：
-//   - 下級相機 DsCam ＝ ESP32-CAM 模組；OV2640 是這個模組內建的感測器 → 本檔只用 OV2640 的規格。
-//   - 上級（主）相機 UsCam ＝ OV7670（Components/Camera/Ov7670Driver，PR #55），沒有硬體 JPEG，不適用本檔。
-//   - OV3640 只是停在 fork 分支的備援，不在 main，不適用本檔。
-// 解析度（Edward 2026-11-24 決議）：DsCam 完整錄影維持 640×480 JPEG。
-//   - 「144p 灰階 1 fps」是上級 UsCam（OV7670，PR #55，Ov7670Driver.fpp:3），不是 DsCam。
+// CamTiming：上下級共用相機驅動（XIAO ESP32S3，640×480 JPEG）的時序模型與預設參數。
+// 相機型號（docs/hardware/PINMAP.md，2026-12-30 硬體定案）：
+//   - 下級 DsCam 與上級 UsCam 都是 XIAO ESP32S3（Sense 相機）；感測器可能是 OV2640 或 OV3660，開機自動偵測（CamSensorDetect.hpp）。
+//   - 下級原本是 ESP32-CAM 模組（內建 OV2640）；上級原本是 OV7670（舊驅動已移到備用分支 `Camera/ov7670-spare`）。
+// 解析度：上下級完整錄影都是 640×480 JPEG（上級原本 PR #55 的「144p 灰階 1 fps」隨 OV7670 停用，屬硬體更換造成的規格變更）。
+//   - 本檔感測器數字沿用 OV2640 的設定；OV3660 目前不另外調參數。
 //   - 「144P（256×144）1～3 FPS」是 DsCam 的地面預覽 IGroundPreviewLink（CamLinkPacket.md），
 //     不是錄影；預覽尚未接線，本檔不模擬。
 // ⚠ 本檔所有 I2C／SCCB 時間都是「規格書計算值，未實測」；實測待 HIL（相機板上機量 SCL 波形）。
-//   OV2640 的 SCCB 數字只適用 ESP32-CAM 模組內部（ESP32↔OV2640）；上級 OV7670 的 SCCB 時序未建模、
-//   不給數字（待 HIL）。
+//   OV2640 的 SCCB 數字是相機板內部（處理器↔OV2640）的數字，沿用原 ESP32-CAM 時期的設定。
 // 純 constexpr：不配置記憶體、不讀系統時間、不 sleep。數字全部有出處；相機組可再改。
 //
 // 出處：
@@ -50,10 +48,10 @@ constexpr uint32_t kI2cAddressBytes = 1;
 constexpr uint32_t kSccbWritePhases = 3;
 
 // ---- 預設值 ----
-//! 飛控↔ESP32-CAM ICamLink 的 I2C 時脈：repo 既有預設（Esp32CamCore::kDefaultI2cClockHz、
+//! 飛控↔相機板 ICamLink 的 I2C 時脈：repo 既有預設（Esp32CamCore::kDefaultI2cClockHz、
 //! Esp32Cam.fpp I2C_CLOCK_HZ）＝ 400 kHz Fast-mode 上限 [UM10204]
 constexpr uint32_t kCamLinkI2cClockHz = 400000;
-//! ESP32-CAM 模組內部 ESP32↔OV2640 SCCB 時脈（只適用 DsCam；OV7670 未建模）：[ESPCAM] Kconfig SCCB_CLK_FREQ 預設 100 kHz（相機組可再改）
+//! 相機板內部 ↔OV2640 SCCB 時脈（沿用原 ESP32-CAM 時期設定）：[ESPCAM] Kconfig SCCB_CLK_FREQ 預設 100 kHz（相機組可再改）
 constexpr uint32_t kSccbClockHzDefault = 100000;
 //! [OV2640 Table 9] SCCB 最大時脈 400 kHz
 constexpr uint32_t kOv2640SccbClockHzMax = 400000;
@@ -66,7 +64,7 @@ constexpr uint8_t kJpegQualityMin = 0;
 constexpr uint8_t kJpegQualityMax = 63;
 //! [OV2640 p.1] SVGA 模式最大 30 fps；640×480 走 SVGA 模式 [ESPCAM ov2640.c]
 constexpr uint32_t kOv2640SvgaMaxFps = 30;
-//! 下級相機解析度（repo：Esp32CamSimDevice::pushFrame 640×480）
+//! 相機解析度，上下級相同（repo：Esp32CamSimDevice::pushFrame 640×480）
 constexpr uint16_t kFrameWidth = 640;
 constexpr uint16_t kFrameHeight = 480;
 
