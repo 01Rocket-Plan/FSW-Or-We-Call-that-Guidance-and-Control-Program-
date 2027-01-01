@@ -90,7 +90,7 @@ GateDecision WhitelistGate::handle(const CmdView& cmd) {
     return deny(cmd, DenyReason::ParamOutOfRange);
   }
 
-  // Edward rule (HMAC layer): default require auth; only hmacExempt rows skip it.
+  // Edward rule (HMAC layer): default require auth for every command; no default exempt rows.
   // Exempt rows still must pass the checks above (whitelist + ranges).
   if (entry->hmacExempt) {
     return allow(cmd);

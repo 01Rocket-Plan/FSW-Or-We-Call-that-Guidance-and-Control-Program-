@@ -9,7 +9,13 @@
 - 角色：`Esp32Cam` 由參數 `ROLE` 選 `DS_CAM`（預設）或 `US_CAM`；`Esp32CamSim` 由部署在啟動前呼叫 `configureIdentity(model, role)` 設定
   （DsCam 部署用預設 `DS_CAM`；UsCam 部署設 `US_CAM`）。自檢時模擬器件回報的 model／role 要和核心設定一致，否則 `TYPE_ROLE_MISMATCH`。
 - 共用型別：`Components/Camera/CamTypes`（FPP 自動碼；不准手寫同名 C++ 型別，issue #36）
-- 飛控連線：I2C → `ICamLink`；時脈預設 400 kHz；`I2C_ADDR`／`I2C_PIN_SDA`／`I2C_PIN_SCL` 仍是 placeholder（CamLink 的 XIAO 側腳位與位址屬另一個工作，本次不改）
+- 飛控連線：I2C → `ICamLink`；時脈預設 400 kHz。CamLink I2C 腳位與位址已定案（C2，#104，依 `docs/hardware/PINMAP.md`）如下，皆為**規格書／公開腳位表選定值，未經硬體實測**（實測待 HIL）：
+  - 相機側（XIAO ESP32S3 Sense，上下級相同）：SDA＝D4＝GPIO5，SCL＝D5＝GPIO6（`ICamLink.hpp` 的 `kXiaoPinSda`／`kXiaoPinScl`，也是 `CamI2cConfig` 的預設）。選這兩腳是因為 Seeed 腳位表把它們列為預設 I2C 腳，而且不在 Sense 相機（GPIO10～18、38、39、40、47、48）、SD 卡槽（GPIO21、7、8、9）、麥克風（GPIO41、42）佔用的腳內，也不是 strapping／USB／UART0 腳。
+  - 飛控側（DsMcu／UsMcu）：SDA＝GPIO8，SCL＝GPIO9（kFcPinSda／kFcPinScl），保留供之後飛控側使用。Esp32Cam 實際部署在相機板 Deployments/DsCam 與 Deployments/UsCam（SIL 用 Esp32CamSim，真機換 Esp32Cam），所以參數 I2C_PIN_SDA／I2C_PIN_SCL 的預設是相機側 5／6；XIAO 的 GPIO8／9 是 microSD SPI。這兩個參數目前只被記錄、沒有接到實體 I2C 驅動。
+  - 7-bit 位址：`0x2A`（相機為從機；`kAddr7`，參數 `I2C_ADDR` 預設也改為 `0x2A`）。上下級相機各自接在該級 MCU 的 I2C0 上，是兩條分開的匯流排，所以兩台同址。`0x2A` 避開同匯流排的 ICM-20948 0x69、BME680 0x77、MPU6050 0x68，以及 NXP UM10204 Table 4 的保留位址 0x00～0x07、0x78～0x7F。
+  - 新增單元測試 `test/CamLinkI2cPinsTest.cpp` 檢查上述常數。原本的 placeholder 常數 `kPinSdaPlaceholder`／`kPinSclPlaceholder` 與 `Esp32Cam_I2C_*_PLACEHOLDER` 已移除。
+  - 本次不改 CamLink 幀格式、APID、拓樸與 MCU 交握邏輯；`Esp32Cam` 仍以 Drv.I2c（主機寫入）方式送出，XIAO 作為 I2C 從機的實體驅動尚未實作。 Esp32Cam.fpp 首行仍保留舊稱「飛控側驅動」。CamLink 的 I2C 上拉電阻待定。
+- 儲存定案（首席 2026-12-31）：上下級相機板各自把 JPEG 錄到自己板上的 microSD；相機部署裡的 sdLogger（SdLoggerSim）保留，代表相機板本機 SD。CamLink 只傳小型中繼資料（指令、狀態、幀數）或縮圖，不傳完整影像。
 - 完整錄影：相機板本機 SD（`ILocalSdStore`），上下級都是 **640×480 JPEG**；預覽：`IGroundPreviewLink`（不經 ICamLink／遙測）
 - 影像埠：`Components.CamImageOut`（上下級共用，issue #32）：2KB `Fw.Buffer` 分塊，`frameNumber`/`chunkIndex`/`CamChunkFlag`；`FRAME_MAX_BYTES` 截斷不計 `photoCount`、維持 READY
 - **編號（issue #75，SIL 測試發現）**：本機錄影通知與影像埠照片分開計數。

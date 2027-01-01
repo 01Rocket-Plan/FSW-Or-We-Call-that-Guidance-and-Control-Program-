@@ -17,18 +17,13 @@ struct OpcodeAuthTable {
     //! Named constant only; NOT an exemption. Default policy still requires HMAC.
     static constexpr std::uint16_t kProvisionalAbortOpcode = 0x0001;
 
-    //! Provisional US gimbal (雲台) servo-control opcode — **待 Edward 定**.
-    //! Sole default HMAC exemption. Exemption ≠ whitelist bypass (§8 still applies).
-    static constexpr std::uint16_t kProvisionalGimbalOpcode = 0x0200;
-
     std::uint16_t exemptOpcodes[kMaxEntries];
     std::size_t count;
 
-    //! Default: only gimbal is exempt. **待 Edward 定**.
+    //! Default: no exemptions. The gimbal is cancelled; every command requires HMAC.
     static OpcodeAuthTable makeDefault() {
-        OpcodeAuthTable t;
-        t.count = 1;
-        t.exemptOpcodes[0] = kProvisionalGimbalOpcode;
+        OpcodeAuthTable t{};
+        t.count = 0;
         return t;
     }
 

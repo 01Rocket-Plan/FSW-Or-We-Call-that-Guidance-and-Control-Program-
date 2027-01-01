@@ -71,9 +71,9 @@ class Esp32Cam final : public Esp32CamComponentBase, private ICamSink {
 
   Esp32CamCore m_core;
   Esp32CamI2cLink m_link;
-  U32 m_i2cAddr = 0;
-  U8 m_pinSda = 0xFF;
-  U8 m_pinScl = 0xFF;
+  U32 m_i2cAddr = CamI2cConfig::kAddr7;
+  U8 m_pinSda = CamI2cConfig::kXiaoPinSda;  // 相機側（本元件部署在 DsCam 相機板）
+  U8 m_pinScl = CamI2cConfig::kXiaoPinScl;  // 相機側（本元件部署在 DsCam 相機板）
 };
 
 }  // namespace Components

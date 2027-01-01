@@ -43,7 +43,12 @@ tools/verify/fprime_verify.sh --run 5 Components/Camera/CamTypes Components/Came
 - SIL 沒有自動對 `sdLogger` 下 `START`（同 UsCam）。
 - 地面預覽（`IGroundPreviewLink`，HTTP 144P）不在 F´ 拓樸內。
 
+## 相機儲存與 CamLink（定案）
+
+- 儲存定案（首席 2026-12-31）：上下級相機板各自把 JPEG 錄到自己板上的 microSD；相機部署裡的 sdLogger（SdLoggerSim）保留，代表相機板本機 SD。CamLink 只傳小型中繼資料（指令、狀態、幀數）或縮圖，不傳完整影像。
+- CamLink（DsMcu ↔ 相機板）已定案（#104）：I2C。飛控側 GPIO8（SDA）／GPIO9（SCL）；相機側 XIAO ESP32S3 D4＝GPIO5（SDA）／D5＝GPIO6（SCL）；相機從機 7-bit 位址 `0x2A`。依 `docs/hardware/PINMAP.md` 與公開腳位表選定，未經硬體實測。見 `Components/Camera/DsCam/ICamLink.hpp`。本部署的硬體已改用 XIAO ESP32S3，並使用上下級共用驅動 `Esp32CamSim`。
+
 ## 還沒定
-- CamLink（DsMcu ↔ 相機板）XIAO 側腳位與 I2C 位址：另一個工作（C2）。
+- CamLink 尚未完成：本部署的 Esp32Cam 參數 I2C_PIN_SDA／I2C_PIN_SCL 預設為相機側 5／6。XIAO ESP32S3 作為 I2C 從機的實體驅動尚未實作；I2C 上拉電阻待定。
 - 指令 opcode 相對 main 有變：`SIM_INJECT` 4→5；新增 `STOP` 4、`SIM_SET_FRAME` 6；事件 `PhotoEmitted` 3→5。完整對照見 `Components/Camera/DsCam/README.md`「指令、事件、參數編號」。
 - FAULT 自動重試（K／R，自舊上級 OV7670 驅動移入共用驅動）：下級 DS_CAM 預設**關**，維持原本行為，進 FAULT 後停在 FAULT。上級 US_CAM 預設開。見 `Components/Camera/DsCam/README.md`。
