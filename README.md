@@ -28,7 +28,7 @@
 | 分離偵測 | 不新增分離偵測開關；沿用現有邏輯與參數 | 不變 |
 | 感測器 | DS ICM-20948、DS BME680、US MPU6050，皆為 I2C | 一致，部分尚未接線 |
 | SD 紀錄 | 上下級都有 SD 卡，兩級都用 SPI | `SdLogger` 已支援 DS_LOG／US_LOG；硬體 SPI 後端待接 |
-| 上級雲台 | 取消 | S2：雲台實例與腳位已移除；`ServoRole.GIMBAL` 只保留數值 |
+| 上級雲台 | 取消 | S2：雲台實例與腳位已移除；`ServoRole.GIMBAL` 只保留數值。上行 opcode `0x0200` 的 HMAC 豁免與白名單項目已移除，預設全部上行指令一律需要 HMAC |
 | GNSS | 上下級正式 PCB 各有一顆，皆接 UART1 GPIO17／18；先沿用 TEL0157，各級型號待定 | `GnssDriver`（TEL0157），尚未接線 |
 | 下級相機 DsCam | XIAO ESP32S3，尾端外掛 | DsCam 部署仍假設 ESP32-CAM（OV2640），**待相機組改為 XIAO ESP32S3** |
 | 上級相機 | XIAO ESP32S3，上級底部朝下 | 仍寫 OV7670，**待相機組改** |

@@ -46,7 +46,8 @@ const std::uint8_t kFakePsk[] = {
 constexpr std::size_t kFakePskLen = sizeof(kFakePsk);
 
 constexpr std::uint16_t kAbort = OpcodeAuthTable::kProvisionalAbortOpcode;
-constexpr std::uint16_t kGimbal = OpcodeAuthTable::kProvisionalGimbalOpcode;
+// Former gimbal opcode, kept only as a regression-test input.
+constexpr std::uint16_t kRemovedGimbalOpcode = 0x0200;
 
 void makeTagWithDomain(const char* domain, std::size_t domainLen, std::uint8_t vehicleId,
                        std::uint32_t cmdCounter, std::uint16_t opcode,
@@ -218,16 +219,55 @@ void testUnknownOpcodeWithoutTagRejected() {
           AuthStatus::BadInput);
 }
 
-void testGimbalOpcodeWithoutTagAcceptedAtAuthLayer() {
-    RamAuthNvStore store;
-    store.setPsk(kFakePsk, kFakePskLen);
-    UplinkAuthCore core(store);
-    CHECK(core.init() == AuthStatus::Ok);
-    CHECK(core.hmacExemptTable().isExempt(kGimbal));
-    CHECK(!core.hmacExemptTable().requiresHmac(kGimbal));
-    // Auth layer accepts without tag; §8 whitelist / param-range still required downstream.
-    CHECK(core.accept(5, kGimbal, 0x02, nullptr, 0, nullptr, 0, nullptr, nullptr) ==
-          AuthStatus::Ok);
+void testRemovedGimbalOpcodeRequiresHmac() {
+    for (const std::uint8_t vehicle : {std::uint8_t{0x01}, std::uint8_t{0x02}}) {
+        RamAuthNvStore store;
+        store.setPsk(kFakePsk, kFakePskLen);
+        UplinkAuthCore core(store);
+        CHECK(core.init() == AuthStatus::Ok);
+        OrderProbe probe;
+        probe.store = &store;
+        const std::uint32_t writesBefore = store.writeCount();
+        const std::uint8_t args[] = {0x00, 0x2D};
+
+        CHECK(core.accept(5, kRemovedGimbalOpcode, vehicle, args, 2, nullptr, 0, onForwardProbe,
+                          &probe) == AuthStatus::BadInput);
+        CHECK(!probe.forwarded);
+
+        std::uint8_t tag[32];
+        makeTag(vehicle, 5, kRemovedGimbalOpcode, args, 2, tag);
+        CHECK(core.accept(5, kRemovedGimbalOpcode, vehicle, args, 2, tag, 16, onForwardProbe,
+                          &probe) == AuthStatus::BadInput);
+        CHECK(!probe.forwarded);
+
+        tag[0] ^= 0xFFu;
+        CHECK(core.accept(5, kRemovedGimbalOpcode, vehicle, args, 2, tag, 32, onForwardProbe,
+                          &probe) == AuthStatus::AuthFail);
+        CHECK(!probe.forwarded);
+        CHECK_EQ(core.lastCmdCounter(), 0u);
+        CHECK_EQ(core.lastExemptCounter(), 0u);
+        CHECK_EQ(store.writeCount(), writesBefore);
+
+        // A valid HMAC passes the authentication layer itself; the removed command
+        // is then denied by the whitelist (covered by the pipeline / whitelist tests).
+        tag[0] ^= 0xFFu;
+        CHECK(core.accept(5, kRemovedGimbalOpcode, vehicle, args, 2, tag, 32, onForwardProbe,
+                          &probe) == AuthStatus::Ok);
+        CHECK(probe.forwarded);
+        CHECK_EQ(core.lastCmdCounter(), 5u);
+    }
+
+    RamAuthNvStore noKeyStore;
+    UplinkAuthCore noKeyCore(noKeyStore);
+    CHECK(noKeyCore.init() == AuthStatus::Ok);
+    OrderProbe probe;
+    probe.store = &noKeyStore;
+    std::uint8_t tag[32]{};
+    CHECK(noKeyCore.accept(1, kRemovedGimbalOpcode, 0x02, nullptr, 0, nullptr, 0, onForwardProbe,
+                           &probe) == AuthStatus::MissingKey);
+    CHECK(noKeyCore.accept(1, kRemovedGimbalOpcode, 0x02, nullptr, 0, tag, 32, onForwardProbe,
+                           &probe) == AuthStatus::MissingKey);
+    CHECK(!probe.forwarded);
 }
 
 void testOverrideClassWrongTagRejected() {
@@ -270,25 +310,27 @@ void testPersistedCounterSurvivesReinit() {
     CHECK_EQ(core2.lastCmdCounter(), 42u);
 }
 
-// PR #13 review (Edward): an unsigned (exempt) packet must not advance the signed
-// counter — otherwise one gimbal packet with a huge counter locks out abort.
-void testExemptDoesNotAdvanceSignedCounter() {
+void testUnsignedRemovedGimbalDoesNotAdvanceCounters() {
     RamAuthNvStore store;
     store.setPsk(kFakePsk, kFakePskLen);
     UplinkAuthCore core(store);
     CHECK(core.init() == AuthStatus::Ok);
     const std::uint32_t writesBefore = store.writeCount();
-    CHECK(core.accept(0xFFFFFFFEu, kGimbal, 0x02, nullptr, 0, nullptr, 0, nullptr, nullptr) ==
-          AuthStatus::Ok);
+    OrderProbe probe;
+    probe.store = &store;
+    CHECK(core.accept(0xFFFFFFFEu, kRemovedGimbalOpcode, 0x02, nullptr, 0, nullptr, 0,
+                      onForwardProbe, &probe) == AuthStatus::BadInput);
+    CHECK(!probe.forwarded);
     CHECK_EQ(core.lastCmdCounter(), 0u);
-    CHECK_EQ(store.writeCount(), writesBefore);  // exempt path never writes NVS
+    CHECK_EQ(core.lastExemptCounter(), 0u);
+    CHECK_EQ(store.writeCount(), writesBefore);
     std::uint8_t tag[32];
     makeTag(0x01, 1, kAbort, nullptr, 0, tag);
     CHECK(core.accept(1, kAbort, 0x01, nullptr, 0, tag, 32, nullptr, nullptr) == AuthStatus::Ok);
     CHECK_EQ(core.lastCmdCounter(), 1u);
 }
 
-void testSignedDoesNotBlockExempt() {
+void testUnsignedRemovedGimbalRejectedAfterSignedCommand() {
     RamAuthNvStore store;
     store.setPsk(kFakePsk, kFakePskLen);
     UplinkAuthCore core(store);
@@ -296,35 +338,47 @@ void testSignedDoesNotBlockExempt() {
     std::uint8_t tag[32];
     makeTag(0x01, 100, kAbort, nullptr, 0, tag);
     CHECK(core.accept(100, kAbort, 0x01, nullptr, 0, tag, 32, nullptr, nullptr) == AuthStatus::Ok);
-    CHECK(core.accept(1, kGimbal, 0x02, nullptr, 0, nullptr, 0, nullptr, nullptr) ==
-          AuthStatus::Ok);
-    CHECK_EQ(core.lastExemptCounter(), 1u);
+    OrderProbe probe;
+    probe.store = &store;
+    CHECK(core.accept(1, kRemovedGimbalOpcode, 0x02, nullptr, 0, nullptr, 0, onForwardProbe,
+                      &probe) == AuthStatus::Replay);
+    CHECK(core.accept(101, kRemovedGimbalOpcode, 0x02, nullptr, 0, nullptr, 0, onForwardProbe,
+                      &probe) == AuthStatus::BadInput);
+    CHECK(!probe.forwarded);
+    CHECK_EQ(core.lastExemptCounter(), 0u);
     CHECK_EQ(core.lastCmdCounter(), 100u);
 }
 
-void testExemptCounterOwnReplayWindow() {
+void testSignedRemovedGimbalUsesSignedReplayWindow() {
     RamAuthNvStore store;
     store.setPsk(kFakePsk, kFakePskLen);
     UplinkAuthCore core(store);
     CHECK(core.init() == AuthStatus::Ok);
-    CHECK(core.accept(5, kGimbal, 0x02, nullptr, 0, nullptr, 0, nullptr, nullptr) == AuthStatus::Ok);
-    CHECK(core.accept(5, kGimbal, 0x02, nullptr, 0, nullptr, 0, nullptr, nullptr) ==
-          AuthStatus::Replay);
-    CHECK(core.accept(4, kGimbal, 0x02, nullptr, 0, nullptr, 0, nullptr, nullptr) ==
-          AuthStatus::Replay);
-    CHECK(core.accept(6, kGimbal, 0x02, nullptr, 0, nullptr, 0, nullptr, nullptr) == AuthStatus::Ok);
-    CHECK(core.accept(UplinkAuthCore::kCmdCounterForbidden, kGimbal, 0x02, nullptr, 0, nullptr, 0,
-                      nullptr, nullptr) == AuthStatus::CounterInvalid);
+    std::uint8_t tag[32];
+    for (const std::uint32_t counter : {5u, 4u, 6u}) {
+        makeTag(0x02, counter, kRemovedGimbalOpcode, nullptr, 0, tag);
+        const AuthStatus st = core.accept(counter, kRemovedGimbalOpcode, 0x02, nullptr, 0, tag, 32,
+                                          nullptr, nullptr);
+        CHECK(st == (counter == 4u ? AuthStatus::Replay : AuthStatus::Ok));
+        if (counter == 5u) {
+            CHECK(core.accept(5, kRemovedGimbalOpcode, 0x02, nullptr, 0, tag, 32, nullptr,
+                              nullptr) == AuthStatus::Replay);
+        }
+    }
+    CHECK(core.accept(UplinkAuthCore::kCmdCounterForbidden, kRemovedGimbalOpcode, 0x02, nullptr, 0,
+                      nullptr, 0, nullptr, nullptr) == AuthStatus::CounterInvalid);
+    CHECK_EQ(core.lastCmdCounter(), 6u);
+    CHECK_EQ(core.lastExemptCounter(), 0u);
 }
 
-void testExemptCounterNotPersisted() {
+void testUnsignedRemovedGimbalNotPersisted() {
     RamAuthNvStore store;
     store.setPsk(kFakePsk, kFakePskLen);
     {
         UplinkAuthCore core(store);
         CHECK(core.init() == AuthStatus::Ok);
-        CHECK(core.accept(77, kGimbal, 0x02, nullptr, 0, nullptr, 0, nullptr, nullptr) ==
-              AuthStatus::Ok);
+        CHECK(core.accept(77, kRemovedGimbalOpcode, 0x02, nullptr, 0, nullptr, 0, nullptr,
+                          nullptr) == AuthStatus::BadInput);
     }
     UplinkAuthCore core2(store);
     CHECK(core2.init() == AuthStatus::Ok);
@@ -343,13 +397,41 @@ void testBadTagLength() {
           AuthStatus::BadInput);
 }
 
-void testDefaultExemptTableIsGimbalOnly() {
+void testDefaultTableHasNoHmacExemptions() {
     OpcodeAuthTable t = OpcodeAuthTable::makeDefault();
-    CHECK_EQ(t.count, 1u);
-    CHECK(t.isExempt(OpcodeAuthTable::kProvisionalGimbalOpcode));
-    CHECK(!t.isExempt(OpcodeAuthTable::kProvisionalAbortOpcode));
-    CHECK(t.requiresHmac(OpcodeAuthTable::kProvisionalAbortOpcode));
-    CHECK(t.requiresHmac(0x00FF));  // unknown always requires HMAC
+    CHECK_EQ(t.count, 0u);
+
+    RamAuthNvStore store;
+    store.setPsk(kFakePsk, kFakePskLen);
+    UplinkAuthCore core(store);
+    CHECK(core.init() == AuthStatus::Ok);
+    CHECK_EQ(core.hmacExemptTable().count, 0u);
+
+    const std::uint16_t representative[] = {0x0000, 0x0001, 0x0010, 0x0011, 0x0012,
+                                            0x00A0, 0x00FF, 0x0200, 0xFFFF};
+    for (const std::uint16_t opcode : representative) {
+        CHECK(!t.isExempt(opcode));
+        CHECK(t.requiresHmac(opcode));
+        CHECK(core.hmacExemptTable().requiresHmac(opcode));
+        std::uint8_t badTag[32]{};  // Does not match the HMAC of these commands.
+        OrderProbe probe;
+        probe.store = &store;
+        CHECK(core.accept(1, opcode, 0x02, nullptr, 0, nullptr, 0, onForwardProbe, &probe) ==
+              AuthStatus::BadInput);
+        CHECK(core.accept(1, opcode, 0x02, nullptr, 0, badTag, 32, onForwardProbe, &probe) ==
+              AuthStatus::AuthFail);
+        CHECK(!probe.forwarded);
+    }
+
+    std::uint32_t exemptCount = 0;
+    for (std::uint32_t opcode = 0; opcode <= 0xFFFFu; ++opcode) {
+        const std::uint16_t op = static_cast<std::uint16_t>(opcode);
+        if (t.isExempt(op) || !t.requiresHmac(op) || !core.hmacExemptTable().requiresHmac(op)) {
+            ++exemptCount;
+        }
+    }
+    CHECK_EQ(exemptCount, 0u);
+    CHECK_EQ(core.lastCmdCounter(), 0u);
 }
 
 }  // namespace
@@ -366,16 +448,16 @@ static int UplinkAuthLegacyMain() {
     testPersistBeforeForward();
     testStoreFailDoesNotForward();
     testUnknownOpcodeWithoutTagRejected();
-    testGimbalOpcodeWithoutTagAcceptedAtAuthLayer();
+    testRemovedGimbalOpcodeRequiresHmac();
     testOverrideClassWrongTagRejected();
     testMissingKeyWhenHmacRequired();
     testPersistedCounterSurvivesReinit();
     testBadTagLength();
-    testExemptDoesNotAdvanceSignedCounter();
-    testSignedDoesNotBlockExempt();
-    testExemptCounterOwnReplayWindow();
-    testExemptCounterNotPersisted();
-    testDefaultExemptTableIsGimbalOnly();
+    testUnsignedRemovedGimbalDoesNotAdvanceCounters();
+    testUnsignedRemovedGimbalRejectedAfterSignedCommand();
+    testSignedRemovedGimbalUsesSignedReplayWindow();
+    testUnsignedRemovedGimbalNotPersisted();
+    testDefaultTableHasNoHmacExemptions();
     if (g_failures == 0) {
         std::printf("ALL TESTS PASSED\n");
         return 0;

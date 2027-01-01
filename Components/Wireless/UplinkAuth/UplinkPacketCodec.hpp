@@ -18,7 +18,7 @@ static constexpr std::uint16_t kApidUplinkAck = 0x005u;
 //!   [0..3] cmdCounter (U32 BE)
 //!   [4..5] opcode     (U16 BE)
 //!   [6]    vehicleId  (U8: 0x01=DS, 0x02=US)
-//!   [7]    tagLen     (U8: 32=HMAC-SHA256, 0=HMAC-exempt)
+//!   [7]    tagLen     (U8: 32=HMAC-SHA256, 0=no tag (rejected by default))
 //!   [8..9] argLen     (U16 BE)
 //!   [10 .. 10+argLen-1] args
 //!   [10+argLen .. 10+argLen+tagLen-1] authTag
