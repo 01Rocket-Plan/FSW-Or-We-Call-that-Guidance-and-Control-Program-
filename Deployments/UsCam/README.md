@@ -33,9 +33,14 @@ tools/verify/fprime_verify.sh --run 5 Components/Camera/CamTypes Components/Came
   相機遙測是 P4 最低優先，「理論能傳、實則不行」，已知、接受。
 - 分支 `camera/EdwardWang-Claude/ov3640-alt` 的 OV3640 不改（它能出 JPEG）。
 
+## 相機儲存與 CamLink（定案）
+
+- 儲存定案（首席 2026-12-31）：上下級相機板各自把 JPEG 錄到自己板上的 microSD；相機部署裡的 sdLogger（SdLoggerSim）保留，代表相機板本機 SD。CamLink 只傳小型中繼資料（指令、狀態、幀數）或縮圖，不傳完整影像。
+
 ## 還沒定
 - 上級雲台已取消（PINMAP §1）。UsMcu 上的伺服是上級開傘 SG90（`ChuteServoDriver` 0x3200，GPIO4），不在這塊板子。
-- CamLink（UsMcu ↔ 相機板）指令鏈路、腳位：ESP32 平台 PR 的全箭腳位表。
+- CamLink（UsMcu ↔ 相機板）：I2C。飛控側 GPIO8（SDA）／GPIO9（SCL）；相機側 XIAO ESP32S3 D4＝GPIO5（SDA）／D5＝GPIO6（SCL）；相機從機 7-bit 位址 `0x2A`（與 DsCam 相同，因為兩台在不同級的匯流排上）。依 `docs/hardware/PINMAP.md` 與公開腳位表選定，未經硬體實測。見 `Components/Camera/DsCam/ICamLink.hpp`。本部署的硬體描述仍寫 OV7670，改為 XIAO ESP32S3 屬 C1。
+- CamLink 尚未完成：XIAO ESP32S3 作為 I2C 從機的實體驅動尚未實作；I2C 上拉電阻待定。
 
 ## WiFi 節點（預留，尚未接線）
 - 依 [docs/hardware/PINMAP.md](../../docs/hardware/PINMAP.md)，上級相機定案硬體是 **XIAO ESP32S3**；本部署目前仍是 OV7670 的 SIL，相機硬體改版由相機組負責。
