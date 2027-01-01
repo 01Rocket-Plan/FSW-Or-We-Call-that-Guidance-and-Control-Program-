@@ -5,12 +5,13 @@ set(SOURCE_FILES
   "${CMAKE_CURRENT_LIST_DIR}/TlmSendCore.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/TlmSend.cpp"
 )
+set(MOD_DEPS
+  RocketTypes
+)
 register_fprime_module()
 
 # 單元測試（真 F´ UT＋gtest；原 host 測試搬進來）
-# 測試用到 LoraTimeOnAir（空中時間斷言），把 RfDriver 的實作一起編進來（不新增模組依賴）
 set(UT_SOURCE_FILES
   "${CMAKE_CURRENT_LIST_DIR}/test/TlmSendHostTest.cpp"
-  "${CMAKE_CURRENT_LIST_DIR}/../RfDriver/LoraTimeOnAir.cpp"
 )
 register_fprime_ut()

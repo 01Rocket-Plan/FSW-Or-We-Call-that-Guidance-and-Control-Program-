@@ -56,24 +56,9 @@ WhitelistSimTable::WhitelistSimTable() {
     e.hasParamRange = false;
   }
 
-  // Gimbal: US only, HMAC-exempt, angle int16 in [-90, 90] deg placeholder range.
-  {
-    WhitelistEntry& e = m_entries[3];
-    e.used = true;
-    e.opcode = kOpcodeGimbal;
-    e.modeMask = static_cast<uint8_t>(modeBit(ModeClass::PAD) |
-                                     modeBit(ModeClass::AFTER_LIFTOFF));
-    e.vehicleMask = vehicleBit(VehicleRole::US);
-    e.hmacExempt = true;
-    e.expectedArgLen = 2;
-    e.hasParamRange = true;
-    e.paramMin = -90;
-    e.paramMax = 90;
-  }
-
   // Abort (provisional 0x0001 — 待 Edward 定): both vehicles, all modes, MUST require HMAC, 0-byte args.
   {
-    WhitelistEntry& e = m_entries[4];
+    WhitelistEntry& e = m_entries[3];
     e.used = true;
     e.opcode = kOpcodeAbort;
     e.modeMask = static_cast<uint8_t>(modeBit(ModeClass::PAD) |

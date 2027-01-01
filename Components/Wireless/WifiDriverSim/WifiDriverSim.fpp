@@ -1,7 +1,7 @@
 module Components {
 
   @ WiFi 傳輸 Sim；Base ID 0x8980（＝0x8900+0x80）
-  @ 埠集合與 WifiDriver／RfDriver 相同，可替換拓樸實例（LINK_PHY=WIFI）；不宣告硬體型號／角色。
+  @ 埠集合與 WifiDriver／BleDriver 相同，可替換拓樸實例（LINK_PHY=WIFI）；不宣告硬體型號／角色。
   @ 不得讀取任何 truth／飛行狀態；關聯／斷線／送出槽由 prm 注入（WifiHalSim）。
   passive component WifiDriverSim {
 

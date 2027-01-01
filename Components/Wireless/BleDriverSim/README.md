@@ -1,9 +1,9 @@
 # BleDriverSim（藍牙備用傳輸 Sim）
 
 - Base ID：`0x8880`（＝`BleDriver` `0x8800` + 0x80）
-- 埠集合與 `BleDriver`／`RfDriver` 相同，可替換拓樸實例；不宣告硬體型號／角色。
+- 埠集合與 `BleDriver`／`WifiDriver` 相同，可替換拓樸實例；不宣告硬體型號／角色。
 - 不得讀取任何 truth／飛行狀態。
-- 目前提供 FPP 元件＋可測的 `BleHalSim`（`IBleHal` 模擬）。F´ 外殼（繼承 `BleDriverSimComponentBase`、內含 `RfDriverCore`＋`BleLinkCore`＋`BleHalSim`）等決定要上 SIL 拓樸時再補。
+- 目前提供 FPP 元件＋可測的 `BleHalSim`（`IBleHal` 模擬）。F´ 外殼（繼承 `BleDriverSimComponentBase`、內含 `LinkDriverCore`＋`BleLinkCore`＋`BleHalSim`）等決定要上 SIL 拓樸時再補。
 
 ## BleHalSim
 

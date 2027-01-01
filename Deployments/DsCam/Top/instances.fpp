@@ -28,7 +28,7 @@ module DsCam {
   instance comDriver: Drv.TcpClient base id 0x0800
 
   # ---------------------------------------------------------------- 相機組
-  @ 下級相機 ESP32-CAM（SIL：Esp32CamSimDevice）。真機換成 Components.Esp32Cam（0x7000）
+  @ 下級相機 XIAO ESP32S3（SIL：Esp32CamSimDevice；原為 ESP32-CAM）。真機換成 Components.Esp32Cam（0x7000）。角色 DS_CAM（預設）
   instance dsCam: Components.Esp32CamSim base id 0x7080
 
   # ---------------------------------------------------------------- 紀錄組

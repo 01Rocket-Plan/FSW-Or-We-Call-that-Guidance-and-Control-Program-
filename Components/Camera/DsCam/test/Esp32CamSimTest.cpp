@@ -227,8 +227,9 @@ static void test8_i2cClockDefault() {
   std::printf("8) I2C clock default 400 kHz, tunable\n");
   Esp32CamCore core;
   CHECK(core.i2cClockHz() == 400000u);
-  CHECK(core.i2cConfig().pinSda == CamI2cConfig::kPinSdaPlaceholder);
-  CHECK(core.i2cConfig().pinScl == CamI2cConfig::kPinSclPlaceholder);
+  CHECK(core.i2cConfig().pinSda == CamI2cConfig::kXiaoPinSda);
+  CHECK(core.i2cConfig().pinScl == CamI2cConfig::kXiaoPinScl);
+  CHECK(core.i2cConfig().addr7 == CamI2cConfig::kAddr7);
   core.setI2cClockHz(100000);
   CHECK(core.i2cClockHz() == 100000u);
   core.setI2cClockHz(0);  // 0 → 回到預設

@@ -26,7 +26,7 @@ enum class ModeClass : uint8_t {
 //! 18 個飛行模式 → 粗分類。不認得的值一律當 AFTER_LIFTOFF（較嚴：墊上專用指令會被擋）。
 ModeClass modeClassOf(FlightModeId mode);
 
-// DS vs US deployment role (雲台 only accepted on US per link contract).
+// DS vs US deployment role.
 enum class VehicleRole : uint8_t {
   DS = 0,
   US = 1
@@ -55,8 +55,8 @@ struct CmdView {
   VehicleRole vehicle = VehicleRole::DS;
   const uint8_t* args = nullptr;
   uint16_t argLen = 0;
-  // Set by the in-group HMAC block: true if tag verified, or opcode is
-  // HMAC-exempt and earlier pipeline stages already passed.
+  // Set by the in-group HMAC block: true if tag verified and earlier pipeline
+  // stages passed. By default every command requires HMAC.
   bool authVerified = false;
 };
 
@@ -81,8 +81,8 @@ struct WhitelistEntry {
   // Bitmask of allowed VehicleRole (bit 0 = DS, bit 1 = US).
   uint8_t vehicleMask = 0;
   // If true, gate may ALLOW without authVerified (HMAC-exempt opcodes only).
-  // 勘誤 v0.1a / Edward: default all opcodes need HMAC; exemption table holds
-  // US gimbal servo only (待 Edward 定). Exempt ≠ whitelist bypass.
+  // Default: all opcodes need HMAC; WhitelistSimTable has no exempt rows.
+  // Exempt ≠ whitelist bypass.
   bool hmacExempt = false;
   // Expected argument length. UINT16_MAX = any length accepted.
   uint16_t expectedArgLen = 0;

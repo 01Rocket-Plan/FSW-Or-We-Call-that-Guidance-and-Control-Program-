@@ -5,6 +5,8 @@ module Components {
   passive component TlmSend {
 
     sync input port run: Svc.Sched
+    @ GNSS 定位輸入（選接；未接或尚未收到樣本時 GPS 頻道送全 0 佔位版面）
+    sync input port gnssIn: RocketTypes.GnssData
     @ 依優先層輸出：pktOut[0..3] ＝ P1..P4，拓樸接 comQueue.comIn[1..4]（context.comQueueIndex＝層號）
     output port pktOut: [4] Svc.ComDataWithContext
 

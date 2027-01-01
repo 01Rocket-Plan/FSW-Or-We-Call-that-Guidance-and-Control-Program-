@@ -1,9 +1,12 @@
-# UmbilicalLink — Base ID 0x8500（DsMcu）。Core host-testable.
-# TODO(無線組)：F´ 外殼 UmbilicalLink.hpp／.cpp（繼承 UmbilicalLinkComponentBase、呼叫 Core）— PR #31 合併後補（issue #37-3）。
-# 外殼還沒寫之前，模組照樣用真 F´ 建：FPP 自動碼＋Core 都會編譯，只是還不能放進拓樸。
+# UmbilicalLink — Base ID 0x8500（DsMcu，#37-3）。Core host-testable，外殼零堆積配置。
 set(SOURCE_FILES
   "${CMAKE_CURRENT_LIST_DIR}/UmbilicalLink.fpp"
   "${CMAKE_CURRENT_LIST_DIR}/UmbilicalLinkCore.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/UmbilicalLink.cpp"
 )
-set(MOD_DEPS RocketTypes Components_Wireless_PadLink)
+set(MOD_DEPS Fw_Logger RocketTypes Components_Wireless_PadLink)
 register_fprime_module()
+
+set(UT_SOURCE_FILES "${CMAKE_CURRENT_LIST_DIR}/test/UmbilicalLinkShellTest.cpp")
+set(UT_MOD_DEPS Components_Wireless_UmbilicalLink)
+register_fprime_ut()

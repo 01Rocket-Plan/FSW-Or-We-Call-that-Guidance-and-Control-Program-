@@ -18,4 +18,8 @@ $CXX $F "$SIM/test/GnssHostTest.cpp" "$SIM/GnssSimDevice.cpp" -o /tmp/gnss_host_
 echo "== host T1-T12 (LockStage) (GnssCore + SimDevice) =="
 $CXX $F "$SIM/test/GnssCoreTest.cpp" "$SIM/GnssSimDevice.cpp" "$CORE/GnssCore.cpp" -o /tmp/gnss_core_test
 /tmp/gnss_core_test
+echo "== ESP32-S3 GNSS 腳位與兩級拓樸 =="
+$CXX $F "$SIM/test/GnssPinsTest.cpp" -o /tmp/gnss_pins_test
+/tmp/gnss_pins_test
+python3 "$GNSS/check_topology.py"
 echo "host tests: PASS"

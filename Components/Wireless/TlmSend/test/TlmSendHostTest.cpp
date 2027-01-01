@@ -1,6 +1,5 @@
 #include "Components/Wireless/TlmSend/TlmSendCore.hpp"
 #include "Components/Wireless/TlmSend/CorePackCodec.hpp"
-#include "Components/Wireless/RfDriver/LoraTimeOnAir.hpp"
 #include <cassert>
 #include <cmath>
 #include <limits>
@@ -337,7 +336,7 @@ void test_gps_codec_roundtrip() {
   p.alt_mm = 123456;
   p.fixType = 3;
   p.sats = 12;
-  p.hAcc_cm = 250;
+  p.hdop_x100 = 250;
   uint8_t buf[GpsPack::kPayloadBytes];
   const size_t n = GpsPack::encode(p, buf, sizeof(buf));
   assert(n == GpsPack::kPayloadBytes);
@@ -349,7 +348,7 @@ void test_gps_codec_roundtrip() {
   assert(q.alt_mm == p.alt_mm);
   assert(q.fixType == p.fixType);
   assert(q.sats == p.sats);
-  assert(q.hAcc_cm == p.hAcc_cm);
+  assert(q.hdop_x100 == p.hdop_x100);
 }
 
 void test_rate_div_zero_disables() {
@@ -383,21 +382,6 @@ void test_rate_div_zero_disables() {
   assert(sink.pkts.size() == before);
 }
 
-void test_airtime_ticks() {
-  // SF7／125 kHz／4:5、前導 8、顯式標頭、CRC 開；tick 10 ms
-  LoraModemConfig cfg;
-  cfg.sf = 7;
-  cfg.bw_Hz = 125000;
-  cfg.cr = 1;
-  cfg.preambleLen = 8;
-  cfg.explicitHeader = true;
-  cfg.crcOn = true;
-  cfg.ldro = LoraLdro::AUTO;
-  // CorePack 空中幀 ＝ 26＋18＋4 ＝ 48 B → 10 拍
-  assert(loraAirtimeTicks(cfg, 48, 10000) == 10u);
-  // GPS 空中幀 ＝ 26＋16＋4 ＝ 46 B → 10 拍
-  assert(loraAirtimeTicks(cfg, 46, 10000) == 10u);
-}
 
 }  // namespace
 
@@ -468,6 +452,75 @@ void test_review_rate_reload_keeps_disable() {
   assert(sink.pkts.empty());
 }
 
+
+// UsMcu 設定檔：TlmSource::US、CorePack 停用（rateDiv=0）、GPS 1 Hz＋P3 1 Hz＋P4 0.5 Hz
+void test_usmcu_profile_source_and_rates() {
+  TlmSendCore core;
+  FakeTime time;
+  CollectSink sink;
+  FakeProvider prov;
+  core.setTimeSource(&time);
+  core.setSink(&sink);
+  core.setProvider(&prov);
+  core.setSource(TlmSource::US);
+  assert(core.source() == TlmSource::US);
+  assert(core.addChannel(0x011, 20));   // CorePack
+  assert(core.addChannel(0x012, 100));  // GPS 1 Hz
+  assert(core.addChannel(0x030, 100));  // P3 1 Hz
+  assert(core.addChannel(0x040, 200));  // P4 0.5 Hz
+  // UsMcu 停用 CorePack
+  assert(core.setRateDiv(0x011, 0));
+  for (int i = 0; i < 600; ++i) {  // 6 s @ rg100Hz
+    time.t = i * 0.01;
+    core.tick();
+  }
+  int cntCore = 0, cntGps = 0, cntP3 = 0, cntP4 = 0;
+  for (const auto& p : sink.pkts) {
+    assert(p.src == TlmSource::US);
+    if (p.apid == 0x011) ++cntCore;
+    else if (p.apid == 0x012) ++cntGps;
+    else if (p.apid == 0x030) ++cntP3;
+    else if (p.apid == 0x040) ++cntP4;
+  }
+  assert(cntCore == 0);
+  assert(cntGps == 6);
+  assert(cntP3 == 6);
+  assert(cntP4 == 3);
+}
+
+// GpsPack::fromRadAndMeters：正常轉換（弧度→1e-7°、公尺→mm、hdop×100）
+void test_gps_from_rad_and_meters() {
+  constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+  const GpsPack::Pack p = GpsPack::fromRadAndMeters(25.0330 * kDegToRad, 121.5654 * kDegToRad, 123.456f, 2u, 11u, 1.25f);
+  assert(p.lat_1e7 == 250330000);
+  assert(p.lon_1e7 == 1215654000);
+  assert(p.alt_mm >= 123455 && p.alt_mm <= 123457);
+  assert(p.fixType == 2u);
+  assert(p.sats == 11u);
+  assert(p.hdop_x100 == 125u);
+  uint8_t buf[GpsPack::kPayloadBytes]{};
+  assert(GpsPack::encode(p, buf, sizeof(buf)) == GpsPack::kPayloadBytes);
+  GpsPack::Pack q{};
+  assert(GpsPack::decode(buf, sizeof(buf), q));
+  assert(q.lat_1e7 == p.lat_1e7 && q.lon_1e7 == p.lon_1e7 && q.alt_mm == p.alt_mm);
+  assert(q.fixType == p.fixType && q.sats == p.sats && q.hdop_x100 == p.hdop_x100);
+}
+
+// GpsPack::fromRadAndMeters：NaN／無窮大／超界夾住，無 UB
+void test_gps_from_rad_and_meters_nan_and_clamp() {
+  const GpsPack::Pack nanP =
+      GpsPack::fromRadAndMeters(std::nan(""), std::nan(""), std::nanf(""), 0u, 0u, std::nanf(""));
+  assert(nanP.lat_1e7 == 0 && nanP.lon_1e7 == 0 && nanP.alt_mm == 0 && nanP.hdop_x100 == 0);
+  const GpsPack::Pack hiP = GpsPack::fromRadAndMeters(100.0, -100.0, 1e12f, 2u, 20u, 9999.0f);
+  assert(hiP.lat_1e7 == 900000000);
+  assert(hiP.lon_1e7 == -1800000000);
+  assert(hiP.alt_mm == 2000000000);
+  assert(hiP.hdop_x100 == 65535u);
+  const GpsPack::Pack negHdop = GpsPack::fromRadAndMeters(0.0, 0.0, -50.0f, 1u, 4u, -2.5f);
+  assert(negHdop.alt_mm == -50000);
+  assert(negHdop.hdop_x100 == 0u);
+}
+
 static int TlmSendLegacyMain() {
   test_rate_10hz();
   test_seq_contiguous();
@@ -483,11 +536,13 @@ static int TlmSendLegacyMain() {
   test_corepack_codec_clamp();
   test_gps_codec_roundtrip();
   test_rate_div_zero_disables();
-  test_airtime_ticks();
   test_review_nan_quat();
   test_review_nan_quat_bytes();
   test_review_rate_reload_keeps_disable();
-  std::printf("TlmSendHostTest: all 18 tests passed\n");
+  test_usmcu_profile_source_and_rates();
+  test_gps_from_rad_and_meters();
+  test_gps_from_rad_and_meters_nan_and_clamp();
+  std::printf("TlmSendHostTest: all 20 tests passed\n");
   return 0;
 }
 

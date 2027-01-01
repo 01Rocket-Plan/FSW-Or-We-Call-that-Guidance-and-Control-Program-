@@ -12,7 +12,7 @@
 
 // Define configuration values for dispatcher
 //
-// 01RocketPlan 覆寫（Issue #60）：DsMcu 接上無線下行鏈（tlmSend／comQueue／framer／rfDriverSim）後
+// 01RocketPlan 覆寫（Issue #60）：DsMcu 接上無線下行鏈（tlmSend／comQueue／framer／linkDriver）後
 // 指令＋參數 SET/SAVE opcode 共 180 個，超過 F´ 預設 150 → 開機註冊時 CommandDispatcherImpl.cpp:73 FW_ASSERT。
 // 改 256 留餘量。RAM 代價：host 實測每個部署 +5.9 KB；ESP32 估計約 +3 KB。
 // 其餘與 F´ v4.4.1 default/config 相同。
