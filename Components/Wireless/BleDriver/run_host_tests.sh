@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BleDriver 主機快速自測（不需 F´）：RfDriverCore（原檔）＋BleLinkCore＋BleHalSim
+# BleDriver 主機快速自測（不需 F´）：LinkDriverCore＋BleLinkCore＋BleHalSim
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 W="$ROOT/Components/Wireless"
@@ -14,8 +14,7 @@ $CXX -std=c++14 -DHOST_TEST_MAIN -I"$ROOT" -Wall -Wextra -Wpedantic \
   "$W/BleDriver/test/BleDriverHostTest.cpp" \
   "$W/BleDriver/BleLinkCore.cpp" \
   "$W/BleDriverSim/BleHalSim.cpp" \
-  "$W/RfDriver/RfDriverCore.cpp" \
-  "$W/RfDriver/LoraTimeOnAir.cpp" \
+  "$W/LinkDriverCore/LinkDriverCore.cpp" \
   "$W/Framer/FramerCore.cpp" \
   -o /tmp/bledriver_host_test
 /tmp/bledriver_host_test

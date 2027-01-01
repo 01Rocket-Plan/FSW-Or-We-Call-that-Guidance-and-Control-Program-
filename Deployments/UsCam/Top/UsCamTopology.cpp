@@ -15,11 +15,6 @@ Svc::ActiveRateGroup::ContextArray rg1HzContext(0);
 
 enum TopologyConstants {
   COMM_PRIORITY = 34,
-  //! 模擬感測器出幀：100 Hz 下每 10 拍一幀 ＝ 10 fps；驅動的 FRAME_PERIOD_TICKS（100）只轉存 1 fps。
-  SIL_FRAME_EVERY_N = 10,
-  //! 模擬感測器一幀：QCIF 176×144 YUYV＝50,688 B；驅動取 Y → 灰階 25,344 B（13 塊）。
-  //! SdLogger 影像佇列預設 8 塊 → START 後每幀會掉 5 塊（Edward 2026-11-14 已知、接受；見 Deployments/UsCam/README.md）。
-  SIL_FRAME_BYTES = 50688,
 };
 
 void configureTopology() {
@@ -27,8 +22,10 @@ void configureTopology() {
   rg100Hz.configure(rg100HzContext);
   rg1Hz.configure(rg1HzContext);
   FileHandling::prmDb.configure("UsCamPrmDb.dat");
-  // SIL 沒有 UsMcu 送 CamLink 指令：開機自動上電＋開始擷取
-  usCam.configureSil(true, true, SIL_FRAME_EVERY_N, SIL_FRAME_BYTES);
+  // 上級相機：XIAO ESP32S3，角色 US_CAM（與下級共用 Esp32CamSim）
+  usCam.configureIdentity(Components::CamModel::XIAO_ESP32S3, Components::CamRole::US_CAM);
+  // SIL 沒有 UsMcu 送 CamLink 指令：開機自動上電一次、READY 後自動開始擷取一次（同 DsCam）
+  usCam.configureSil(true, true);
 }
 
 void setupTopology(const TopologyState& state) {

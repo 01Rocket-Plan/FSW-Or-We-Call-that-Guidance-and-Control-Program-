@@ -13,7 +13,7 @@
 ## F´ 外殼與 DsMcu 拓樸接入（#37-3）
 - 已實作 `UmbilicalLink.hpp`／`UmbilicalLink.cpp`（零堆積配置、繼承 `UmbilicalLinkComponentBase` 與 `PadLink::IUmbilicalUart`），並在 `Deployments/DsMcu` 實例化為 `umbilicalLink`（Base ID `0x8500`）。
 - **已接線（`DsMcu`）**：
-  - `rg100Hz.RateGroupMemberOut[4] -> umbilicalLink.schedIn`（內部依 `period_s` 預設 `0.1 s` 節流為 10 Hz）
+  - `rg100Hz.RateGroupMemberOut[5] -> umbilicalLink.schedIn`（內部依 `period_s` 預設 `0.1 s` 節流為 10 Hz）
   - `flightMode.modeOut[4] -> umbilicalLink.modeIn`（`modeOut[3]` 預留給 `MCU/us-nogo-ignition-interlock` 的 `dsBreakwire.modeIn`）
   - 標準時間／參數／遙測／事件／指令連線由拓樸樣板自動接入
 - **刻意未接線與安全語意（fail-safe）**：

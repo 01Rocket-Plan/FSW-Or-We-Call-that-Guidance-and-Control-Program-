@@ -35,6 +35,7 @@ module DsMcu {
     instance nvFlags
 
     instance tlmSend
+    instance gnssDriver
     instance comQueue
     instance framer
     instance linkDriver
@@ -93,7 +94,9 @@ module DsMcu {
       rg100Hz.RateGroupMemberOut[1] -> tlmSend.run
       rg100Hz.RateGroupMemberOut[2] -> comQueue.run
       rg100Hz.RateGroupMemberOut[3] -> linkDriver.run
-      rg100Hz.RateGroupMemberOut[4] -> umbilicalLink.schedIn
+      # GNSS 加在既有成員之後，保留原本的速率群組埠編號。
+      rg100Hz.RateGroupMemberOut[4] -> gnssDriver.schedIn
+      rg100Hz.RateGroupMemberOut[5] -> umbilicalLink.schedIn
 
       # 1 Hz
       rateGroupDriver.CycleOut[Ports_RateGroups.rg1Hz] -> rg1Hz.CycleIn
@@ -138,6 +141,11 @@ module DsMcu {
       #   flightMode.modeOut[3] 預留給 MCU/us-nogo-ignition-interlock 的 dsBreakwire.modeIn；modeOut[5] 待接 sdLogger
     }
 
+    # ------------------------------------------------------------ GNSS（C6）
+    # fixOut[0]（遙測）與 fixOut[1]（紀錄）本次都不接線。
+    # DsMcu 的 tlmSend 尚無 GNSS 輸入（Issue #87），也尚無 sdLogger。
+    # 驅動會略過未接線的輸出；絕不接 estimator。
+
     # ------------------------------------------------------------ 無線下行鏈（Issue #60）
     connections WirelessDownlink {
       # tlmSend 依優先層輸出 → comQueue 對應層（P0 留給關鍵事件來源）
@@ -157,7 +165,7 @@ module DsMcu {
 
     # ------------------------------------------------------------ 無線上行鏈與中止 ACK 回傳
     connections WirelessUplink {
-      # 鏈路驅動（LINK_PHY=WIFI|LORA 通用）上行原始幀 → UplinkAuth 解幀＋HMAC＋防重放＋白名單
+      # 鏈路驅動（載體中性，預設 LINK_PHY=WIFI）上行原始幀 → UplinkAuth 解幀＋HMAC＋防重放＋白名單
       linkDriver.dataOut -> uplinkAuth.dataIn
       # 即時飛行模式 → UplinkAuth（白名單模式檢查用）
       flightMode.modeOut[2] -> uplinkAuth.modeIn

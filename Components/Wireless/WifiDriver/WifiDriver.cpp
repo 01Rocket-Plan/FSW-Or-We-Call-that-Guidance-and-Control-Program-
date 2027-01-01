@@ -1,6 +1,6 @@
 // ======================================================================
 // \title  WifiDriver.cpp
-// \brief  WiFi 傳輸驅動 F´ 外殼：每拍 WifiLinkCore.service(now_ms) → RfDriverCore.tick(now)。
+// \brief  WiFi 傳輸驅動 F´ 外殼：每拍 WifiLinkCore.service(now_ms) → LinkDriverCore.tick(now)。
 // ======================================================================
 #include "Components/Wireless/WifiDriver/WifiDriver.hpp"
 
@@ -30,7 +30,7 @@ WifiDriver::WifiDriver(const char* compName)
       m_txCount(0),
       m_queueDrops(0),
       m_rxBuf{} {
-  // WiFi 不用 LoRa 空中時間：UDP 送出成功才算送完
+  // 非同步 TX 完成來源：UDP 送出成功才算送完
   m_core.setTxDoneSource(&m_link);
 }
 
@@ -73,7 +73,7 @@ void WifiDriver::loadParams() {
   rc.maxBackoff_ms = this->paramGet_reconnectMaxMs(v);
   m_link.configureReconnect(rc);
 
-  RfParams p;
+  LinkParams p;
   p.power_dBm = static_cast<int32_t>(m_link.config().txPower_dBm);
   p.txTimeout_s = this->paramGet_txTimeout_s(v);
   p.initDeadline_s = this->paramGet_initDeadline_s(v);
@@ -169,21 +169,21 @@ void WifiDriver::onStateChange(DrvState from, DrvState to) {
   }
 }
 
-void WifiDriver::onEvent(RfEvent ev, uint32_t detail) {
+void WifiDriver::onEvent(LinkEvent ev, uint32_t detail) {
   switch (ev) {
-    case RfEvent::INIT_OK:
+    case LinkEvent::INIT_OK:
       this->log_ACTIVITY_LO_InitOk();
       break;
-    case RfEvent::SELFTEST_OK:
+    case LinkEvent::SELFTEST_OK:
       this->log_ACTIVITY_LO_SelftestOk();
       break;
-    case RfEvent::SELFTEST_FAIL:
+    case LinkEvent::SELFTEST_FAIL:
       this->log_WARNING_HI_SelftestFail(detail);
       break;
-    case RfEvent::TX_TIMEOUT:
+    case LinkEvent::TX_TIMEOUT:
       this->log_WARNING_LO_RfTxTimeout(detail);
       break;
-    case RfEvent::FAULT:
+    case LinkEvent::FAULT:
       this->log_WARNING_HI_RfFault(detail);
       break;
     default:

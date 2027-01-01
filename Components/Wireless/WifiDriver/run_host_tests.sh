@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WifiDriver 主機快速自測（不需 F´）：RfDriverCore（原檔）＋WifiLinkCore＋WifiHalSim
+# WifiDriver 主機快速自測（不需 F´）：LinkDriverCore＋WifiLinkCore＋WifiHalSim
 # 加 sanitizer：CXXFLAGS="-fsanitize=address,undefined -g" bash Components/Wireless/WifiDriver/run_host_tests.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -15,8 +15,7 @@ $CXX -std=c++14 -DHOST_TEST_MAIN -I"$ROOT" -Wall -Wextra -Wpedantic ${CXXFLAGS:-
   "$W/WifiDriver/test/WifiDriverHostTest.cpp" \
   "$W/WifiDriver/WifiLinkCore.cpp" \
   "$W/WifiDriverSim/WifiHalSim.cpp" \
-  "$W/RfDriver/RfDriverCore.cpp" \
-  "$W/RfDriver/LoraTimeOnAir.cpp" \
+  "$W/LinkDriverCore/LinkDriverCore.cpp" \
   "$W/Framer/FramerCore.cpp" \
   -o /tmp/wifidriver_host_test
 /tmp/wifidriver_host_test

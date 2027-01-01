@@ -1,7 +1,7 @@
 module Components {
 
   @ 藍牙備用傳輸（BLE）Sim；Base ID 0x8880（＝0x8800+0x80）
-  @ 埠集合與 BleDriver／RfDriver 相同，可替換拓樸實例；不宣告硬體型號／角色。
+  @ 埠集合與 BleDriver／WifiDriver 相同，可替換拓樸實例；不宣告硬體型號／角色。
   @ 不得讀取任何 truth／飛行狀態；連線／斷線／MTU／HAL 緩衝由 prm 注入（BleHalSim）。
   passive component BleDriverSim {
 

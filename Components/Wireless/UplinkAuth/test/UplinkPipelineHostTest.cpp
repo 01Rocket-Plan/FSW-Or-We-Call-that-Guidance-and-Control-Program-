@@ -32,14 +32,11 @@ const std::uint8_t kTestPsk[32] = {
 struct TestPolicy final : public UplinkAuth::IUplinkPolicy {
   bool denyAll = false;
   std::uint16_t deniedOpcode = 0xFFFFu;
-  bool allowCommand(std::uint16_t opcode, std::uint8_t vehicleId, const std::uint8_t*,
+  bool allowCommand(std::uint16_t opcode, std::uint8_t, const std::uint8_t*,
                     std::uint16_t argLen, bool authVerified) override {
     if (denyAll || opcode == deniedOpcode) return false;
     if (opcode == UplinkAuth::OpcodeAuthTable::kProvisionalAbortOpcode) {
       return authVerified && argLen == 0;
-    }
-    if (opcode == UplinkAuth::OpcodeAuthTable::kProvisionalGimbalOpcode) {
-      return vehicleId == static_cast<std::uint8_t>(Components::FrameSource::US) && argLen == 2;
     }
     return authVerified;
   }
@@ -332,12 +329,120 @@ void testEndToEndWithFramerAck() {
   PCHECK((ack.flags & UplinkAuth::Codec::kAckFlagAbortLatched) != 0u);
 }
 
+// Permissive policy: proves rejection comes from the authentication layer itself,
+// independent of the removed whitelist entry.
+struct PermissivePolicy final : public UplinkAuth::IUplinkPolicy {
+  std::uint32_t calls = 0;
+  bool allowCommand(std::uint16_t, std::uint8_t, const std::uint8_t*, std::uint16_t,
+                    bool) override {
+    ++calls;
+    return true;
+  }
+};
+
+void testRemovedGimbalUnauthenticatedRejectedNoExecutionNoAck() {
+  constexpr std::uint16_t kRemoved = 0x0200;
+  const std::uint8_t args[2] = {0x00, 0x2D};
+  std::uint8_t wrongPsk[32];
+  std::memcpy(wrongPsk, kTestPsk, sizeof(wrongPsk));
+  wrongPsk[0] ^= 0xFFu;
+
+  for (const Components::FrameSource vehicle :
+       {Components::FrameSource::DS, Components::FrameSource::US}) {
+    const std::uint8_t vid = static_cast<std::uint8_t>(vehicle);
+    UplinkAuth::RamAuthNvStore store;
+    store.setPsk(kTestPsk, sizeof(kTestPsk));
+    UplinkAuth::UplinkAuthCore auth(store);
+    PCHECK(auth.init() == UplinkAuth::AuthStatus::Ok);
+    PermissivePolicy policy;
+    TestSink sink;
+    UplinkAuth::UplinkPipelineCore pipe(auth, policy, sink);
+    pipe.setVehicleId(vid);
+
+    std::uint8_t frame[256];
+    std::size_t len = buildSignedCmdFrame(kTestPsk, sizeof(kTestPsk), 1u, kRemoved, vid, args, 2,
+                                          frame, sizeof(frame), false);
+    PCHECK(len == 42u);
+    PCHECK(pipe.processFrame(frame, len, 1.0, 0) == UplinkAuth::PipelineStatus::MALFORMED_CMD);
+
+    len = buildSignedCmdFrame(wrongPsk, sizeof(wrongPsk), 1u, kRemoved, vid, args, 2, frame,
+                              sizeof(frame));
+    PCHECK(len == 74u);
+    PCHECK(pipe.processFrame(frame, len, 1.1, 0) == UplinkAuth::PipelineStatus::AUTH_FAIL);
+
+    PCHECK(policy.calls == 0u);
+    PCHECK(sink.rejectCount == 2u);
+    PCHECK(sink.cmdCount == 0u);
+    PCHECK(sink.abortFirstCount == 0u);
+    PCHECK(sink.abortRetryCount == 0u);
+    PCHECK(sink.ackCount == 0u);
+    PCHECK(pipe.acceptedCount() == 0u);
+    PCHECK(pipe.ackSentCount() == 0u);
+    PCHECK(auth.lastCmdCounter() == 0u);
+    PCHECK(auth.lastExemptCounter() == 0u);
+
+    // Control: the same opcode and counter with a valid HMAC reaches this permissive
+    // test policy, executes once and gets an ACK. The real whitelist denies it
+    // (see testRemovedGimbalWithDefaultWhitelist in WhitelistHostTest.cpp).
+    len = buildSignedCmdFrame(kTestPsk, sizeof(kTestPsk), 1u, kRemoved, vid, args, 2, frame,
+                              sizeof(frame));
+    PCHECK(pipe.processFrame(frame, len, 1.2, 0) == UplinkAuth::PipelineStatus::OK);
+    PCHECK(sink.cmdCount == 1u);
+    PCHECK(sink.ackCount == 1u);
+  }
+
+  UplinkAuth::RamAuthNvStore noKeyStore;
+  UplinkAuth::UplinkAuthCore noKeyAuth(noKeyStore);
+  PCHECK(noKeyAuth.init() == UplinkAuth::AuthStatus::Ok);
+  PermissivePolicy policy;
+  TestSink sink;
+  UplinkAuth::UplinkPipelineCore pipe(noKeyAuth, policy, sink);
+  const std::uint8_t vid = static_cast<std::uint8_t>(Components::FrameSource::US);
+  pipe.setVehicleId(vid);
+  std::uint8_t frame[256];
+  for (const bool sign : {false, true}) {
+    const std::size_t len = buildSignedCmdFrame(kTestPsk, sizeof(kTestPsk), 1u, kRemoved, vid,
+                                                args, 2, frame, sizeof(frame), sign);
+    PCHECK(len != 0u);
+    PCHECK(pipe.processFrame(frame, len, 2.0, 0) == UplinkAuth::PipelineStatus::MISSING_KEY);
+  }
+  PCHECK(sink.cmdCount == 0u);
+  PCHECK(sink.ackCount == 0u);
+}
+
+void testEveryRepresentativeOpcodeRequiresHmacInPipeline() {
+  const std::uint16_t opcodes[] = {0x0000, 0x0001, 0x0010, 0x0011, 0x0012, 0x0200, 0xFFFF};
+  UplinkAuth::RamAuthNvStore store;
+  store.setPsk(kTestPsk, sizeof(kTestPsk));
+  UplinkAuth::UplinkAuthCore auth(store);
+  PCHECK(auth.init() == UplinkAuth::AuthStatus::Ok);
+  PermissivePolicy policy;
+  TestSink sink;
+  UplinkAuth::UplinkPipelineCore pipe(auth, policy, sink);
+  const std::uint8_t vid = static_cast<std::uint8_t>(Components::FrameSource::DS);
+
+  for (const std::uint16_t opcode : opcodes) {
+    std::uint8_t frame[256];
+    const std::size_t len = buildSignedCmdFrame(kTestPsk, sizeof(kTestPsk), 1u, opcode, vid,
+                                                nullptr, 0, frame, sizeof(frame), false);
+    PCHECK(len != 0u);
+    PCHECK(pipe.processFrame(frame, len, 1.0, 0) == UplinkAuth::PipelineStatus::MALFORMED_CMD);
+  }
+  PCHECK(policy.calls == 0u);
+  PCHECK(sink.cmdCount == 0u);
+  PCHECK(sink.abortFirstCount == 0u);
+  PCHECK(sink.ackCount == 0u);
+  PCHECK(!pipe.abortLatched());
+}
+
 int UplinkPipelineLegacyMain() {
   g_pipeFailures = 0;
   testValidAbortAndIdempotentRetryAfterLostAck();
   testTamperedBadHmacAndBadCrcRejectedNoAckNoAbort();
   testMissingKeyFailClosed();
   testEndToEndWithFramerAck();
+  testRemovedGimbalUnauthenticatedRejectedNoExecutionNoAck();
+  testEveryRepresentativeOpcodeRequiresHmacInPipeline();
   if (g_pipeFailures == 0) {
     std::printf("ALL UPLINK PIPELINE TESTS PASSED\n");
     return 0;

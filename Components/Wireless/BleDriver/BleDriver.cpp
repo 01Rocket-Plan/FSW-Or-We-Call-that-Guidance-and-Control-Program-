@@ -1,6 +1,6 @@
 // ======================================================================
 // \title  BleDriver.cpp
-// \brief  藍牙備用傳輸（BLE）F´ 外殼：每拍 BleLinkCore.service() → RfDriverCore.tick()；只搬資料。
+// \brief  藍牙備用傳輸（BLE）F´ 外殼：每拍 BleLinkCore.service() → LinkDriverCore.tick()；只搬資料。
 // ======================================================================
 #include "Components/Wireless/BleDriver/BleDriver.hpp"
 
@@ -28,7 +28,7 @@ BleDriver::BleDriver(const char* compName)
       m_txCount(0),
       m_queueDrops(0),
       m_rxBuf{} {
-  // BLE 不用 LoRa 空中時間：最後一片被 HAL 收下才算送完、斷線作廢直接丟、逾時時清掉半幀（Issue #60）
+  // 非同步 TX 完成來源：最後一片被 HAL 收下才算送完、斷線作廢直接丟、逾時時清掉半幀
   m_core.setTxDoneSource(&m_link);
 }
 
@@ -67,7 +67,7 @@ void BleDriver::loadParams() {
   c.supervisionTimeout_ms = this->paramGet_supervisionTimeout_ms(v);
   m_link.configure(c);  // 依型號夾功率；ESP32＋LE_2M 回退 LE_1M
 
-  RfParams p;
+  LinkParams p;
   p.power_dBm = static_cast<int32_t>(m_link.config().txPower_dBm);
   p.txTimeout_s = this->paramGet_txTimeout_s(v);
   p.initDeadline_s = this->paramGet_initDeadline_s(v);
@@ -159,21 +159,21 @@ void BleDriver::onStateChange(DrvState from, DrvState to) {
   }
 }
 
-void BleDriver::onEvent(RfEvent ev, uint32_t detail) {
+void BleDriver::onEvent(LinkEvent ev, uint32_t detail) {
   switch (ev) {
-    case RfEvent::INIT_OK:
+    case LinkEvent::INIT_OK:
       this->log_ACTIVITY_LO_InitOk();
       break;
-    case RfEvent::SELFTEST_OK:
+    case LinkEvent::SELFTEST_OK:
       this->log_ACTIVITY_LO_SelftestOk();
       break;
-    case RfEvent::SELFTEST_FAIL:
+    case LinkEvent::SELFTEST_FAIL:
       this->log_WARNING_HI_SelftestFail(detail);
       break;
-    case RfEvent::TX_TIMEOUT:
+    case LinkEvent::TX_TIMEOUT:
       this->log_WARNING_LO_RfTxTimeout(detail);
       break;
-    case RfEvent::FAULT:
+    case LinkEvent::FAULT:
       this->log_WARNING_HI_RfFault(detail);
       break;
     default:

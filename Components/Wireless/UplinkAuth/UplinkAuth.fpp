@@ -6,7 +6,7 @@ module Components {
   @ 金鑰僅透過 IAuthNvStore（外部設定／NVS）載入，禁止入庫真金鑰。
   passive component UplinkAuth {
 
-    @ 來自 linkDriver.dataOut 的原始空中幀（WiFi／LoRa 通用）
+    @ 來自 linkDriver.dataOut 的原始空中幀（載體中性，WiFi／BLE 通用）
     guarded input port dataIn: Svc.ComDataWithContext
 
     @ 來自 flightMode.modeOut 的即時飛行模式（白名單模式檢查用）

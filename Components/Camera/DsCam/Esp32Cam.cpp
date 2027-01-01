@@ -61,7 +61,7 @@ Esp32Cam::Esp32Cam(const char* compName) : Esp32CamComponentBase(compName) {
   m_link.bind(this, m_i2cAddr, &Esp32Cam::i2cWriteThunk, &Esp32Cam::i2cWriteReadThunk);
   m_core.setLink(&m_link);
   m_core.setSink(this);
-  m_core.configure(CamModel::ESP32_CAM, CamRole::DS_CAM, 3, 20);
+  m_core.configure(CamModel::XIAO_ESP32S3, CamRole::DS_CAM, 3, 20);
 }
 
 void Esp32Cam::loadParams() {
@@ -75,8 +75,18 @@ void Esp32Cam::loadParams() {
   m_pinSda = this->paramGet_I2C_PIN_SDA(v);
   m_pinScl = this->paramGet_I2C_PIN_SCL(v);
   (void)m_pinSda;
-  (void)m_pinScl;  // placeholder until Anatoly pin table; physical layer uses addr
+  (void)m_pinScl;  // 相機側腳位（預設 GPIO5／6）；目前只記錄，實體 I2C 驅動尚未接入，鏈路只用位址
   m_core.configure(model, role, miss, frameLim);
+  const U32 k = this->paramGet_FAULT_RECOVER_K(v);
+  const U32 rr = this->paramGet_FAULT_RECOVER_R(v);
+  const U8 mode = this->paramGet_FAULT_RECOVER(v);
+  if (mode == 0u) {
+    m_core.setFaultRecover(false, k, rr);
+  } else if (mode == 1u) {
+    m_core.setFaultRecover(true, k, rr);
+  } else {
+    m_core.setFaultRecoverAuto(k, rr);  // 依角色：US_CAM 開、DS_CAM 關
+  }
   m_core.setI2cClockHz(clk);
   m_link.setAddr(m_i2cAddr);
 }
@@ -119,6 +129,13 @@ void Esp32Cam::CAPTURE_STOP_cmdHandler(FwOpcodeType opCode, U32 cmdSeq) {
   respond(opCode, cmdSeq, esp32CamCmdResult(m_core.captureStop()));
 }
 
+void Esp32Cam::STOP_cmdHandler(FwOpcodeType opCode, U32 cmdSeq) {
+  // 同舊 OV7670 驅動：STOP 一律 OK
+  m_core.stop();
+  this->cmdResponse_out(opCode, cmdSeq, Fw::CmdResponse::OK);
+  writeTlm();
+}
+
 void Esp32Cam::onStateChange(CamState from, CamState to) {
   this->log_ACTIVITY_HI_StateChanged(from, to);
   writeTlm();
@@ -126,6 +143,15 @@ void Esp32Cam::onStateChange(CamState from, CamState to) {
 
 void Esp32Cam::onFault(CamFault code, uint32_t detail) {
   this->log_WARNING_HI_FaultRaised(code, detail);
+  writeTlm();
+}
+
+void Esp32Cam::onSensorDetected(CamSensor sensor, uint16_t pid) {
+  this->log_ACTIVITY_HI_CamSensorDetected(sensor, pid);
+}
+
+void Esp32Cam::onRecoverAttempt(uint32_t attempt, uint32_t limit) {
+  this->log_ACTIVITY_HI_RecoverAttempt(attempt, limit);
   writeTlm();
 }
 

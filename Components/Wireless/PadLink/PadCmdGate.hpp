@@ -10,7 +10,7 @@
 //    沒有接上驗證器（IPadCmdAuth == nullptr）→ 一律拒絕，架子永遠停在 SAFE。
 //  - DISARM 也要簽名（2026-11-12 無線組審 PR #52）：handleCommand 在 ARMED「和 COUNTDOWN」都接受
 //    DISARM 並退回 SAFE，所以免簽的 DISARM 在倒數中效果等同免簽的 ABORT，會讓 #42 C1 的決定被繞過。
-//    也對齊無線組合約 v0.1b「全部指令預設 HMAC，只有雲台例外」。Edward 若書面決定 DISARM 免簽，
+//    也對齊無線組目前政策（雲台已取消，0x0200 豁免已移除，預設全部指令一律要 HMAC）。Edward 若書面決定 DISARM 免簽，
 //    要同時把 DISARM 限定在 ARMED（不能停倒數），再改這裡。
 //  - 防重放：簽名指令的計數器必須嚴格遞增；只放 RAM，每次開機歸 0。
 //    開機時架子產生的 bootId 會在 PadStatus 廣播，地面簽名時必須帶入，
