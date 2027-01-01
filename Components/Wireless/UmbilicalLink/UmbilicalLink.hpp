@@ -7,8 +7,8 @@
 //   - 未接 bitIn 時 m_haveBit=false → computeReady() 恆為 false。
 //   - 未接 uartOut／uartIn（PINMAP 預留 UART2 GPIO47／48，延後處理）時，
 //     寫入回 0（僅計 WriteFailures，不報錯），padLinkOk 恆為 false。
-//   - 待 MCU/us-nogo-ignition-interlock 合併後，於本外殼補 usGoIn_handler
-//     與 usGoMaxAge_s 參數載入，並在 DsMcu 拓樸接上 dsBreakwire.usGoOut -> umbilicalLink.usGoIn。
+//   - 已有 usGoIn_handler 與 usGoMaxAge_s 參數載入；DsMcu 拓樸尚未接上
+//     dsBreakwire.usGoOut -> umbilicalLink.usGoIn，接線時須把 requireUsInterlock 設成 true。
 // ======================================================================
 #ifndef COMPONENTS_WIRELESS_UMBILICALLINK_HPP
 #define COMPONENTS_WIRELESS_UMBILICALLINK_HPP
@@ -37,8 +37,7 @@ class UmbilicalLink final : public UmbilicalLinkComponentBase, private PadLink::
   void modeIn_handler(FwIndexType portNum, const RocketTypes::FlightModeId& mode) override;
   void bitIn_handler(FwIndexType portNum, U16 bitFlags, F32 battV_V) override;
   void uartIn_handler(FwIndexType portNum, Fw::Buffer& fwBuffer) override;
-  // TODO(#37-3 / MCU/us-nogo-ignition-interlock 合併後補)：
-  //   void usGoIn_handler(FwIndexType portNum, bool go) override;
+  void usGoIn_handler(FwIndexType portNum, bool go) override;
 
   // ---- F´ 參數
   void parameterUpdated(FwPrmIdType id) override;

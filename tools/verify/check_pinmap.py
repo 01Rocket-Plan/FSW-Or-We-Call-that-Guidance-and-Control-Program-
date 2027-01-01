@@ -43,6 +43,8 @@ FUNCTIONS = [
     (r"^SD +.*CS$", "kSdCs"),
     (r"^上級開傘", "kUsChute"),
     (r"^上級分離斷線偵測", "kUsBreakwire"),
+    (r"^上下級斷線點火互鎖與分離偵測", "kUsBreakwire"),  # 點火聯鎖分支的 PINMAP 寫法（UsMcu GPIO21）
+    (r"^上下級斷線點火互鎖（", "kDsBreakwire"),  # DsMcu GPIO21
     (r"^DHT22", "kDht22"),
 ]
 PIN_NAMES = [name for _, name in FUNCTIONS]

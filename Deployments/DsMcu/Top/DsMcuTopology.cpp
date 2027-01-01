@@ -70,6 +70,9 @@ void setupTopology(const TopologyState& state) {
   configureTopology();
   readParameters();
   loadParameters();
+  dsBreakwire.configureGpio(flightMode.dsBreakwireGpio());
+  // 異常重開且 NvFlags 已記錄離台 → 斷線直接持續拉低（Phase 2）；正常上電清除離台紀錄
+  dsBreakwire.configureBoot(platform.resetCause());
   startTasks(state);
   if (state.hostname != nullptr && state.port != 0) {
     Os::TaskString name("ReceiveTask");
@@ -86,6 +89,12 @@ void teardownTopology(const TopologyState& state) {
   freeThreads(state);
   comDriver.stop();
   (void)comDriver.join();
+  Fw::Logger::log("DsMcu dsBreakwire gpio=%u samples=%u usGo=%u phase=%u validHalves=%u\n",
+                  static_cast<unsigned>(dsBreakwire.gpio()),
+                  static_cast<unsigned>(dsBreakwire.sampleCount()),
+                  static_cast<unsigned>(dsBreakwire.usGo() ? 1 : 0),
+                  static_cast<unsigned>(dsBreakwire.phase()),
+                  static_cast<unsigned>(dsBreakwire.totalValidHalves()));
   tearDownComponents(state);
   deinitComponents(state);
 }

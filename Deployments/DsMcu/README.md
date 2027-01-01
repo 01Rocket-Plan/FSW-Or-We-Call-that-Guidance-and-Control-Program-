@@ -15,7 +15,7 @@ tools/sil/build_mcu_sil.sh --run 3              # 建 DsMcu＋UsMcu，各跑 3 �
 ## 速率群組（基準時鐘 1 ms）
 | 群組 | 成員（依序） |
 |---|---|
-| **rg1kHz** | `silImuFeed` → `estimator` → `flightMode` → `controller` → `actuatorMgr` → `platform`（最後，踢狗） |
+| **rg1kHz** | `silImuFeed` → `estimator` → `flightMode` → `controller` → `actuatorMgr` → `dsBreakwire` → `platform`（最後，踢狗） |
 | rg100Hz（Core 0） | `baroDriverSim` → `tlmSend` → `comQueue` → `linkDriver`（預設 `WifiDriverSim`，無線下行鏈）→ `gnssDriver` → `umbilicalLink`（#37-3，內部節流至 10 Hz） |
 | rg1Hz | `CdhCore.tlmSend`、`FileHandling.fileDownlink`、systemResources、`ComCcsds.comQueue`、`ComCcsds.aggregator`、`CdhCore.cmdDisp`、`CdhCore.health`、`ComCcsds.commsBufferManager`（這裡的 comQueue 是 F´ ComCcsds 子拓樸的實例，不是 rg100Hz 無線下行鏈的 `comQueue`；tlmSend 同理是 CdhCore 的） |
 
@@ -82,8 +82,8 @@ Estimator 墊上對準完成 tilt_rad=0.000000       ← 約開機後 0.6 s（0.
 | `actuatorMgr.sepCmdOut → sepServoDriver(Sim)` | 同上 |
 | `imuDriver(Sim) → estimator.imuIn`（取代 silImuFeed） | `EnvSensingBus.fpp` 沒進 CMake（issue） |
 | `powerMonitor／UvState → actuatorMgr.uvIn、flightMode.uvIn` | PowerMonitor 指令 handler 簽名不合 v4.4.1（issue） |
-| `flightMode.modeOut[3]`／`modeOut[5]` | `modeOut[2]` 已接 `uplinkAuth`、`modeOut[4]` 已接 `umbilicalLink`；`modeOut[3]` 預留給 `MCU/us-nogo-ignition-interlock` 的 `dsBreakwire.modeIn`；`modeOut[5]` 待接 `sdLogger` |
-| `dsBreakwire.usGoOut → umbilicalLink.usGoIn` | 待 `MCU/us-nogo-ignition-interlock` 合併後補 `usGoIn_handler` 並單行接上。等 MCU 聯鎖 PR 合併、`usGoIn` 接上時，外殼要把 `UmbilicalLinkParams` 的 `requireUsInterlock` 設成 `true`（MCU 組正在加這個開關，預設 `false`） |
+| `flightMode.modeOut[5]` | `modeOut[2]` 已接 `uplinkAuth`、`modeOut[3]` 已接 `dsBreakwire.modeIn`、`modeOut[4]` 已接 `umbilicalLink`；`modeOut[5]` 待接 `sdLogger` |
+| `dsBreakwire.usGoOut → umbilicalLink.usGoIn` | 外殼已實作 `usGoIn_handler` 並載入 `usGoMaxAge_s`，但此線尚未接上。接上時，外殼要把 `UmbilicalLinkParams` 的 `requireUsInterlock` 設成 `true`；目前維持預設 `false` |
 | `umbilicalLink.padStatusOut → flightMode.padStatusIn` | 只留註解 TODO；接進 FlightMode 輸入，另開 PR，須 Edward 明確同意並本人合併。目前 `flightMode.padStatusIn` 未接，維持原本的預設值 |
 | `umbilicalLink.uartOut／uartIn`、`umbilicalLink.bitIn` | 臍帶 UART2（GPIO47／48）依 PINMAP 預留延後處理；BIT 彙整來源尚未接線（`computeReady()` 恆為 `false`，fail-safe） |
 | tlmSend 頻道輸入（tlmIn）、`comQueue.comIn[0]` ← P0 事件來源 | tlmSend 還沒有 tlmIn 埠；P0 事件來源（flightMode／uplinkAuth…）還沒有輸出埠 |
@@ -100,3 +100,8 @@ Estimator 墊上對準完成 tilt_rad=0.000000       ← 約開機後 0.6 s（0.
 型號暫沿用 TEL0157，最終型號 TBD。Issue #87 的 P0 與 `tlmIn` 未變更。
 Linux SIL 不會自行產生 GNSS 定位，未注入資料時 `SELFTEST_TIMEOUT_S` 到時 GNSS 會進入 `FAULT`，不影響其他元件。
 詳見 [`Components/Gnss/GnssDriver/README.md`](../../Components/Gnss/GnssDriver/README.md)。
+
+## 下級斷線互鎖（`dsBreakwire`，Base ID `0x1480`）
+- 接在 `rg1kHz.RateGroupMemberOut[5]`，位於 `actuatorMgr`（[4]）之後、`platform`（[6]）之前；`flightMode.modeOut[3] -> dsBreakwire.modeIn`，開機讀 FPP 參數 `dsBreakwireGpio`（預設 `21`）。
+- 架上監看上級 GPIO21 10 Hz 開汲極方波（SIL 預設由 `SimDsBreakwireHal` 模擬健康方波，開機約 150 ms 內印出 `UsInterlockGo` 事件）；離台後持續拉低供上級分離斷線偵測。架上另每 50 ms 在線路 HIGH 時拉低 5 ms 發「在線脈衝」給上級，量測心跳時排除自己的脈衝。`UmbilicalLink` F´ 外殼已放進本拓樸，但 `dsBreakwire.usGoOut` 尚未接到 `umbilicalLink.usGoIn`（無線組 Viktor），接上之前點火聯鎖不生效。Base ID `0x1480` 與 UsMcu 的 `usBreakwire` 相同，F´ Base ID 每個部署各自一份，不衝突。上電順序：**先開下級電源，再開上級**。
+- 飛行中異常重開：觀察到自身離台時經專用埠把 NvFlags 專用欄位 `dsLiftoffLatched` 設為 true（不讀寫 NvFlags `phase`）；開機時若是 WATCHDOG／BROWNOUT／PANIC 且有標記，直接持續拉低（Phase 2），不回到 Phase 1 發脈衝。正常上電或軟體重開會清除標記。本部署目前使用 `RamNvStore`，NvFlags 的 ESP32 NVS 後端尚未實測；RAM 儲存不跨程序保留，接上 NVS 後端並實測前，實機重開後無法保留此標記。詳見 `Components/MCU/FlightMode/README.md`。

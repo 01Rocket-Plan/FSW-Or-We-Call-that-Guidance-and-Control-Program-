@@ -36,6 +36,9 @@ module Mcu {
     @ [FM-IN-7] → 開傘驅動（#43 ChuteCmdPort；驅動元件 repo 尚無）
     output port chuteCmdOut: RocketTypes.ChuteCmdPort
 
+    @ [FM-18c] → usBreakwire.noGoIn（US 部署：true＝上級自檢 NO-GO，停止心跳並釋放斷線）
+    output port usNoGoOut: RocketTypes.UsNoGoPort
+
     @ → actuatorMgr（DS 分離）
     output port sepCmdOut: RocketTypes.SepCmdPort
 
@@ -92,9 +95,13 @@ module Mcu {
     @ 部署角色：DsMcu 設 DS、UsMcu 設 US
     param role: FmRoleId default FmRoleId.DS
 
-    @ [FM-18b] 上級分離斷線偵測腳位（UsMcu GPIO21，外部 10 kΩ 上拉到 3.3 V、環路接 GND：連著 LOW／斷開 HIGH）。
+    @ [FM-18b] 上級斷線互鎖腳位（UsMcu GPIO21 ↔ DsMcu GPIO21 開汲極＋兩級共地，各掛外部 10 kΩ 上拉到 3.3 V）。
     @ Esp32S3Pins.hpp（PR #100）合併後改引用平台腳位表。
     param usBreakwireGpio: U8 default 21
+
+    @ [FM-18c] 下級斷線互鎖腳位（DsMcu GPIO21 ↔ UsMcu GPIO21 開汲極＋兩級共地，各掛外部 10 kΩ 上拉到 3.3 V）。
+    @ Esp32S3Pins.hpp（PR #100）合併後改引用平台腳位表。
+    param dsBreakwireGpio: U8 default 21
 
     # [FM-P] 門檻在 FlightModeCore.hpp FmParams（SSS FlightParams 數字）。要 HIL 現場改再開成 F´ param。
   }

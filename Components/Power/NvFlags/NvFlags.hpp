@@ -22,6 +22,8 @@ class NvFlags final : public NvFlagsComponentBase {
     Fw::Success dsChuteCommanded_handler(FwIndexType portNum) override;
     U32 phaseGet_handler(FwIndexType portNum) override;
     Fw::Success phaseSet_handler(FwIndexType portNum, U32 phaseVal) override;
+    bool dsLiftoffLatchedGet_handler(FwIndexType portNum) override;
+    Fw::Success dsLiftoffLatchedSet_handler(FwIndexType portNum, bool latched) override;
 
     void publishState();
 

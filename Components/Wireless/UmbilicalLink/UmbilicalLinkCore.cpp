@@ -6,6 +6,13 @@ bool UmbilicalLinkCore::computeReady(double now_s) const {
   if (!m_haveBit) return false;
   if (now_s - m_bitAt_s > m_p.bitMaxAge_s) return false;
   if ((m_bit & kRocketBitHardMask) != kRocketBitHardMask) return false;
+  // 上級斷線互鎖：呼叫過 setUsInterlockGo 之後檢查結論；從未呼叫時只有 requireUsInterlock=true 才視為 NO-GO
+  if (!m_haveUsGo) {
+    if (m_p.requireUsInterlock) return false;
+  } else if (!m_usGo) {
+    return false;
+  }
+  if (m_haveUsGo && now_s - m_usGoAt_s > m_p.usGoMaxAge_s) return false;
   return m_mode == kModePadIdle || m_mode == kModeArmed;
 }
 

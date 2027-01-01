@@ -39,11 +39,15 @@ int main() {
   CHECK(Ds::kSdMosi == 11 && Ds::kSdSck == 12 && Ds::kSdMiso == 13 && Ds::kSdCs == 14 && Ds::kSdSpiHost == 2,
         "DS SD SPI2 11／12／13／CS 14");
   CHECK(!hasPin(Ds::kUsChute) && !hasPin(Ds::kDht22), "DS 沒有上級開傘、DHT22");
+  CHECK(Ds::kDsBreakwire == 21, "DS 上下級斷線點火聯鎖 GPIO21");
+  CHECK(!hasPin(Us::kDsBreakwire), "US 的下級聯鎖端不用 kDsBreakwire（上級端是 kUsBreakwire）");
   {
-    const int8_t spare[] = {1, 2, 21, 38, 39, 40, 41, 42};
-    CHECK(DsPins::kSpareCount == 8, "DS 備用腳 8 支");
-    for (int i = 0; i < 8; ++i) CHECK(inList(Ds::kSpare, DsPins::kSpareCount, spare[i]), "DS 備用腳清單");
-    CHECK(DsPins::kAssignedCount == 17, "DS 已分配 17 支（含預留臍帶 2 支）");
+    const int8_t spare[] = {1, 2, 38, 39, 40, 41, 42};
+    CHECK(DsPins::kSpareCount == 7, "DS 備用腳 7 支");
+    for (int i = 0; i < 7; ++i) CHECK(inList(Ds::kSpare, DsPins::kSpareCount, spare[i]), "DS 備用腳清單");
+    CHECK(DsPins::kAssignedCount == 18, "DS 已分配 18 支（含預留臍帶 2 支）");
+    CHECK(inList(Ds::kAssigned, DsPins::kAssignedCount, 21), "DS GPIO21 已分配");
+    CHECK(!inList(Ds::kSpare, DsPins::kSpareCount, 21), "DS GPIO21 不再是備用");
   }
 
   std::printf("ST-PINS-US（PINMAP §4 UsMcu）\n");

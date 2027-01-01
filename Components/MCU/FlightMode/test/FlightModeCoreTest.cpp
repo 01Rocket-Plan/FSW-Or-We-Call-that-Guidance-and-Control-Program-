@@ -1248,14 +1248,25 @@ static void cpUsSpikeIgnoreNonFinite() {
 }
 
 static void cpBreakwireHalUnit() {
-  std::printf("CP-US-BW-HAL（SimBreakwireHal 預設連著、腳位紀錄與斷開注入）\n");
+  std::printf("CP-US-BW-HAL（SimBreakwireHal 開汲極雙向、腳位紀錄與線與電位）\n");
   SimBreakwireHal hal;
-  CHECK(!hal.configured() && !hal.isBroken(), "預設未設定、連著（LOW）");
+  CHECK(!hal.configured() && !hal.driveLow(), "預設未設定、開汲極釋放");
   hal.configure(21);
   CHECK(hal.configured() && hal.configuredGpio() == 21, "configure 記錄 GPIO21");
-  CHECK(!hal.readBroken(21) && hal.lastReadGpio() == 21 && hal.readCount() == 1, "預設讀回連著（false）");
-  hal.setBroken(true);
-  CHECK(hal.readBroken(21) && hal.readCount() == 2, "注入斷開後讀回 true");
+  hal.setSimDsPulse(false);
+  CHECK(hal.readPinHigh(21) && hal.lastReadGpio() == 21 && hal.readCount() == 1, "雙方釋放且無下級脈衝時外部上拉讀 HIGH");
+  hal.setSimDsPulse(true);
+  bool sawPulseLow = false, sawHigh = false;
+  for (int i = 0; i < 50; ++i) { if (hal.readPinHigh(21)) sawHigh = true; else sawPulseLow = true; }
+  CHECK(sawPulseLow && sawHigh, "SIL 預設模擬下級在線脈衝：50 ms 內有 LOW 也有 HIGH");
+  hal.setSimDsPulse(false);
+  hal.setDriveLow(21, true);
+  CHECK(!hal.readPinHigh(21) && hal.driveLow() && hal.driveLowCount() == 1, "己方拉低讀 LOW");
+  hal.setDriveLow(21, false);
+  hal.setPeerDriveLow(true);
+  CHECK(!hal.readPinHigh(21), "對端拉低且未斷線讀 LOW");
+  hal.setWireCut(true);
+  CHECK(hal.readPinHigh(21), "斷線後對端拉低失效，己方上拉讀 HIGH");
 }
 
 // ---------------------------------------------------------------- FM-20 重啟恢復（Issue #81）

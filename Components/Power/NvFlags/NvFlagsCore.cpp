@@ -34,6 +34,7 @@ void NvFlagsCore::encode(std::uint8_t slot, std::uint8_t* out) const {
     std::uint8_t latches = 0;
     if (m_latchA) latches |= 0x01u;
     if (m_latchB) latches |= 0x02u;
+    if (m_dsLiftoffLatched) latches |= 0x04u;
     out[6] = latches;
     out[7] = m_generation;
     std::memcpy(&out[8], &m_phase, 4);
@@ -116,6 +117,7 @@ CoreStatus NvFlagsCore::init() {
         m_flags = 0;
         m_latchA = false;
         m_latchB = false;
+        m_dsLiftoffLatched = false;
         m_phase = 0;
         m_lastTimestamp = 0;
         m_generation = 0;
@@ -127,6 +129,7 @@ CoreStatus NvFlagsCore::init() {
     m_flags = flags[chosen];
     m_latchA = (latches[chosen] & 0x01u) != 0;
     m_latchB = (latches[chosen] & 0x02u) != 0;
+    m_dsLiftoffLatched = (latches[chosen] & 0x04u) != 0;
     m_phase = phase[chosen];
     m_lastTimestamp = ts[chosen];
     m_generation = gen[chosen];
@@ -194,6 +197,20 @@ CoreStatus NvFlagsCore::setDsChuteCommanded(std::uint32_t timestamp) {
     const CoreStatus st = commit();
     if (st != CoreStatus::Success) {
         m_latchB = false;
+        return CoreStatus::Failure;
+    }
+    return CoreStatus::Success;
+}
+
+CoreStatus NvFlagsCore::setDsLiftoffLatched(bool latched) {
+    if (latched == m_dsLiftoffLatched) {
+        return CoreStatus::Success;  // skip identical write
+    }
+    const bool prev = m_dsLiftoffLatched;
+    m_dsLiftoffLatched = latched;
+    const CoreStatus st = commit();
+    if (st != CoreStatus::Success) {
+        m_dsLiftoffLatched = prev;
         return CoreStatus::Failure;
     }
     return CoreStatus::Success;

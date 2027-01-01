@@ -37,7 +37,9 @@ class IUmbilicalUart {
 
 struct UmbilicalLinkParams {
   double period_s = 0.1;          // 10 Hz
-  double bitMaxAge_s = 0.5;       // BIT 資料超過這個年齡 → ready=false
+  double bitMaxAge_s = 0.5;
+  double usGoMaxAge_s = 0.5;      // 上級互鎖結論年齡上限（超過就 ready=false，fail-safe）
+  bool requireUsInterlock = false;  // true＝必須收到上級 GO 才可能 ready（外殼接上 usGoIn 時設 true）；false＝從未呼叫 setUsInterlockGo 時沿用原本 ready 判斷
   // 多久沒收到架狀態 → padLinkOk=false。2026-11-10 改 1.0 s（Edward #42 C3）。逾時只標記、不做任何動作：
   // 墊上是「臍帶或架子掛了」（架那邊自己會因收不到箭而 HOLD）；起飛後是臍帶正常拔脫。
   double padLinkTimeout_s = 1.0;
@@ -56,6 +58,13 @@ class UmbilicalLinkCore {
     m_haveBit = true;
   }
   void setBattV(double v) { m_battV = v; }
+  //! 上級斷線互鎖結論（← DsBreakwireDriver）。呼叫過之後：go=false 或逾時撤掉 ready。
+  //! 從未呼叫時：requireUsInterlock=false 沿用原本 ready 判斷；requireUsInterlock=true 視為 NO-GO。
+  void setUsInterlockGo(bool go, double now_s) {
+    m_usGo = go;
+    m_usGoAt_s = now_s;
+    m_haveUsGo = true;
+  }
 
   //! 每拍呼叫；到期就送一幀 RocketStatus。回傳本拍是否有嘗試送出。
   bool tick(double now_s);
@@ -86,6 +95,9 @@ class UmbilicalLinkCore {
   std::uint16_t m_bit = 0;
   double m_bitAt_s = 0.0;
   bool m_haveBit = false;
+  bool m_usGo = false;
+  double m_usGoAt_s = 0.0;
+  bool m_haveUsGo = false;
   double m_battV = 0.0;
   bool m_haveTx = false;
   double m_lastTx_s = 0.0;

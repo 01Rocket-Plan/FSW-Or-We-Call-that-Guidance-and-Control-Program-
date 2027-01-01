@@ -87,4 +87,20 @@ Fw::Success NvFlags::phaseSet_handler(FwIndexType portNum, U32 phaseVal) {
     return Fw::Success::SUCCESS;
 }
 
+bool NvFlags::dsLiftoffLatchedGet_handler(FwIndexType portNum) {
+    (void)portNum;
+    return m_core.dsLiftoffLatched();
+}
+
+Fw::Success NvFlags::dsLiftoffLatchedSet_handler(FwIndexType portNum, bool latched) {
+    (void)portNum;
+    auto st = m_core.setDsLiftoffLatched(latched);
+    if (st != ::NvFlags::CoreStatus::Success) {
+        this->log_WARNING_HI_NvWriteFail(0);
+        return Fw::Success::FAILURE;
+    }
+    publishState();
+    return Fw::Success::SUCCESS;
+}
+
 }  // namespace Components

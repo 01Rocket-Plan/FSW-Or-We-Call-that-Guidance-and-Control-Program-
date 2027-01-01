@@ -71,9 +71,10 @@ void UmbilicalLink::loadParams() {
   if (padLinkTimeout_s > 0.0) {
     p.padLinkTimeout_s = padLinkTimeout_s;
   }
-  // TODO(#37-3 / MCU/us-nogo-ignition-interlock 合併後補)：
-  //   const F64 usGoMaxAge_s = this->paramGet_usGoMaxAge_s(v);
-  //   if (usGoMaxAge_s > 0.0) { p.usGoMaxAge_s = usGoMaxAge_s; }
+  const F64 usGoMaxAge_s = this->paramGet_usGoMaxAge_s(v);
+  if (usGoMaxAge_s > 0.0) {
+    p.usGoMaxAge_s = usGoMaxAge_s;
+  }
   m_core.configure(p);
 }
 
@@ -104,6 +105,10 @@ void UmbilicalLink::modeIn_handler(FwIndexType, const RocketTypes::FlightModeId&
 void UmbilicalLink::bitIn_handler(FwIndexType, U16 bitFlags, F32 battV_V) {
   m_core.setBit(bitFlags, nowSeconds());
   m_core.setBattV(static_cast<double>(battV_V));
+}
+
+void UmbilicalLink::usGoIn_handler(FwIndexType, bool go) {
+  m_core.setUsInterlockGo(go, nowSeconds());
 }
 
 void UmbilicalLink::uartIn_handler(FwIndexType, Fw::Buffer& fwBuffer) {

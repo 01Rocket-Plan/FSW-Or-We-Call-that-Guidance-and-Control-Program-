@@ -91,9 +91,11 @@ void teardownTopology(const TopologyState& state) {
   Fw::Logger::log("UsMcu sdLogger writeCount=%u dropCount=%u sdBusyCount=%u mediaBytes=%lu\n",
                   sdLogger.writeCount(), sdLogger.dropCount(), sdLogger.sdBusyCount(),
                   static_cast<unsigned long>(sdLogger.media().image().size()));
-  Fw::Logger::log("UsMcu usBreakwire gpio=%u samples=%u flightMode discreteCount=%u\n",
+  Fw::Logger::log("UsMcu usBreakwire gpio=%u samples=%u phase=%u driveLowCount=%u flightMode discreteCount=%u\n",
                   static_cast<unsigned>(usBreakwire.gpio()),
                   static_cast<unsigned>(usBreakwire.sampleCount()),
+                  static_cast<unsigned>(usBreakwire.phase()),
+                  static_cast<unsigned>(usBreakwire.driveLowCount()),
                   static_cast<unsigned>(flightMode.discreteCount()));
   tearDownComponents(state);
   deinitComponents(state);

@@ -23,3 +23,15 @@ LI="$(grep -E '^[[:space:]]*event LogicIncomplete' "$HERE/FlightMode.fpp")"
 if [ -z "$LI" ] || echo "$LI" | grep -q 'FM-20'; then echo "  FAIL LogicIncomplete 還列 FM-20（或找不到事件）"; exit 1; fi
 if ! echo "$LI" | grep -q 'PIL'; then echo "  FAIL LogicIncomplete 少了中止來源 PIL"; exit 1; fi
 echo "CP-LOGIC-INCOMPLETE: PASS"
+OUT_BI="${TMPDIR:-/tmp}/mcu_breakwire_interlock_test"
+echo "== BreakwireInterlock host（CXX=$CXX）=="
+# shellcheck disable=SC2086
+$CXX -std=c++14 -Wall -Wextra -Werror -O0 -I"$ROOT" \
+  "$HERE/BreakwireDriver/BreakwireInterlockCore.cpp" \
+  "$HERE/FlightModeCore.cpp" \
+  "$ROOT/Components/Wireless/PadLink/PadLinkCodec.cpp" \
+  "$ROOT/Components/Wireless/UmbilicalLink/UmbilicalLinkCore.cpp" \
+  "$ROOT/Components/Power/NvFlags/NvFlagsCore.cpp" \
+  "$HERE/test/BreakwireInterlockTest.cpp" \
+  -o "$OUT_BI"
+"$OUT_BI"
