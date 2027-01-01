@@ -5,6 +5,9 @@ set(SOURCE_FILES
   "${CMAKE_CURRENT_LIST_DIR}/TlmSendCore.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/TlmSend.cpp"
 )
+set(MOD_DEPS
+  RocketTypes
+)
 register_fprime_module()
 
 # 單元測試（真 F´ UT＋gtest；原 host 測試搬進來）
