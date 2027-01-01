@@ -40,6 +40,7 @@ module DsMcu {
     instance framer
     instance linkDriver
     instance uplinkAuth
+    instance umbilicalLink
 
     # ------------------------------------------------------------ 樣板連線
     command connections instance CdhCore.cmdDisp
@@ -95,6 +96,7 @@ module DsMcu {
       rg100Hz.RateGroupMemberOut[3] -> linkDriver.run
       # GNSS 加在既有成員之後，保留原本的速率群組埠編號。
       rg100Hz.RateGroupMemberOut[4] -> gnssDriver.schedIn
+      rg100Hz.RateGroupMemberOut[5] -> umbilicalLink.schedIn
 
       # 1 Hz
       rateGroupDriver.CycleOut[Ports_RateGroups.rg1Hz] -> rg1Hz.CycleIn
@@ -136,8 +138,7 @@ module DsMcu {
       #   actuatorMgr.servoCmdOut → servoDriverSim.cmdIn
       #   actuatorMgr.sepCmdOut   → sepServoDriverSim.cmdIn
       #   powerMonitor UvState    → actuatorMgr.uvIn／flightMode.uvIn
-      #   flightMode.modeOut[2..] → umbilicalLink／sdLogger（tlmSend 的頻道輸入 tlmIn 埠還沒有，見 WirelessDownlink）
-      #   umbilicalLink.padStatusOut → flightMode.padStatusIn（FM-03 架安檢；UmbilicalLink 外殼還沒寫，#37-3）
+      #   flightMode.modeOut[3] 預留給 MCU/us-nogo-ignition-interlock 的 dsBreakwire.modeIn；modeOut[5] 待接 sdLogger
     }
 
     # ------------------------------------------------------------ GNSS（C6）
@@ -171,6 +172,20 @@ module DsMcu {
       # 驗證通過之 ACK（type=0x05）→ comQueue.comIn[1]（P1 保證送達 FIFO、先於所有 P1 遙測；
       # 維持 Issue #87 凍結的 comQueue.comIn[0] 不動，待 #87 核准後可單行改接 P0）
       uplinkAuth.ackOut -> comQueue.comIn[1]
+    }
+
+    # ------------------------------------------------------------ 臍帶鏈路外殼（#37-3；UART2 GPIO47／48 硬體延後處理）
+    connections Umbilical {
+      # 飛行模式 → UmbilicalLink（modeOut[3] 預留給 MCU/us-nogo-ignition-interlock 的 dsBreakwire.modeIn）
+      flightMode.modeOut[4] -> umbilicalLink.modeIn
+      # TODO: umbilicalLink.padStatusOut -> flightMode.padStatusIn
+      #   接進 FlightMode 輸入，另開 PR，須 Edward 明確同意並本人合併
+
+      # TODO(無線組 / MCU/us-nogo-ignition-interlock 合併後補接)：
+      #   dsBreakwire.usGoOut -> umbilicalLink.usGoIn（上級斷線點火互鎖；須等 MCU PR 合併後補 usGoIn_handler 並單行接上，同時把 UmbilicalLinkParams 的 requireUsInterlock 設成 true）
+      # 待接：
+      #   umbilicalLink.uartOut／uartIn ↔ DsMcu UART2（GPIO47／48，PINMAP 標為預留 TBD、延後處理）
+      #   BIT 彙整來源 → umbilicalLink.bitIn（目前未接，m_haveBit=false → computeReady() 恆為 false，fail-safe）
     }
 
   }

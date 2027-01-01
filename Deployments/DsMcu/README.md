@@ -16,7 +16,7 @@ tools/sil/build_mcu_sil.sh --run 3              # 建 DsMcu＋UsMcu，各跑 3 �
 | 群組 | 成員（依序） |
 |---|---|
 | **rg1kHz** | `silImuFeed` → `estimator` → `flightMode` → `controller` → `actuatorMgr` → `platform`（最後，踢狗） |
-| rg100Hz（Core 0） | `baroDriverSim` → `tlmSend` → `comQueue` → `linkDriver`（預設 `WifiDriverSim`，無線下行鏈）→ `gnssDriver` |
+| rg100Hz（Core 0） | `baroDriverSim` → `tlmSend` → `comQueue` → `linkDriver`（預設 `WifiDriverSim`，無線下行鏈）→ `gnssDriver` → `umbilicalLink`（#37-3，內部節流至 10 Hz） |
 | rg1Hz | `CdhCore.tlmSend`、`FileHandling.fileDownlink`、systemResources、`ComCcsds.comQueue`、`ComCcsds.aggregator`、`CdhCore.cmdDisp`、`CdhCore.health`、`ComCcsds.commsBufferManager`（這裡的 comQueue 是 F´ ComCcsds 子拓樸的實例，不是 rg100Hz 無線下行鏈的 `comQueue`；tlmSend 同理是 CdhCore 的） |
 
 1 kHz 的順序就是資料流：IMU 先出樣本 → 估態 → 模式（用這拍的估態）→ 控制（用這拍的模式）→ 作動 → 踢狗。
@@ -60,7 +60,8 @@ tlmSend ─pktOut[0..3]（P1..P4）─► comQueue.comIn[1..4] ─buffOut─► 
 | framer | Components.Framer | 0x8100 |
 | comQueue | Components.ComQueue | 0x8200 |
 | linkDriver | Components.WifiDriverSim（預設 `LINK_PHY=WIFI`；真機 WifiDriver 0x8900） | 0x8980 |
-| uplinkAuth | Components.UplinkAuth | 0x8300 |
+| uplinkAuth | Components.UplinkAuth（RamAuthNvStore） | 0x8300 |
+| umbilicalLink | Components.UmbilicalLink（#37-3 臍帶外殼） | 0x8500 |
 | CdhCore／ComCcsds／FileHandling | F´ 子拓樸 | 0x01000000／0x02000000／0x05000000 |
 
 ## SIL 實跑結果（3 s）
@@ -81,11 +82,14 @@ Estimator 墊上對準完成 tilt_rad=0.000000       ← 約開機後 0.6 s（0.
 | `actuatorMgr.sepCmdOut → sepServoDriver(Sim)` | 同上 |
 | `imuDriver(Sim) → estimator.imuIn`（取代 silImuFeed） | `EnvSensingBus.fpp` 沒進 CMake（issue） |
 | `powerMonitor／UvState → actuatorMgr.uvIn、flightMode.uvIn` | PowerMonitor 指令 handler 簽名不合 v4.4.1（issue） |
-| `flightMode.modeOut[2..] → umbilicalLink、sdLogger` | UmbilicalLink 外殼還沒寫；SdLogger 可以，下一輪接 |
+| `flightMode.modeOut[3]`／`modeOut[5]` | `modeOut[2]` 已接 `uplinkAuth`、`modeOut[4]` 已接 `umbilicalLink`；`modeOut[3]` 預留給 `MCU/us-nogo-ignition-interlock` 的 `dsBreakwire.modeIn`；`modeOut[5]` 待接 `sdLogger` |
+| `dsBreakwire.usGoOut → umbilicalLink.usGoIn` | 待 `MCU/us-nogo-ignition-interlock` 合併後補 `usGoIn_handler` 並單行接上。等 MCU 聯鎖 PR 合併、`usGoIn` 接上時，外殼要把 `UmbilicalLinkParams` 的 `requireUsInterlock` 設成 `true`（MCU 組正在加這個開關，預設 `false`） |
+| `umbilicalLink.padStatusOut → flightMode.padStatusIn` | 只留註解 TODO；接進 FlightMode 輸入，另開 PR，須 Edward 明確同意並本人合併。目前 `flightMode.padStatusIn` 未接，維持原本的預設值 |
+| `umbilicalLink.uartOut／uartIn`、`umbilicalLink.bitIn` | 臍帶 UART2（GPIO47／48）依 PINMAP 預留延後處理；BIT 彙整來源尚未接線（`computeReady()` 恆為 `false`，fail-safe） |
 | tlmSend 頻道輸入（tlmIn）、`comQueue.comIn[0]` ← P0 事件來源 | tlmSend 還沒有 tlmIn 埠；P0 事件來源（flightMode／uplinkAuth…）還沒有輸出埠 |
 | 上行 `uplinkAuth` 中止回呼 → `flightMode` | `linkDriver.dataOut → uplinkAuth.dataIn` 已接線；`onAbort` 接進 `FlightMode` 待後續整合 |
 | `sdLogger` | 紀錄組後續接入 |
-| `gnssDriver.fixOut[0]`、`gnssDriver.fixOut[1]` | 皆未接線：`tlmSend` 尚無 GNSS 輸入（Issue #87），DsMcu 尚無 `sdLogger` |
+| `gnssDriver.fixOut[0]`、`gnssDriver.fixOut[1]` | DsMcu 的 `tlmSend` 已有 `gnssIn` 埠，但 `gnssDriver.fixOut[0]`／`[1]` 在 DsMcu 都還沒接；接到遙測屬於 Issue #87 凍結範圍，要等 Edward 另外核准。DsMcu 尚無 `sdLogger` |
 | GNSS 實機部署 | 已有 ESP32-S3 UART1 程式，尚未實機驗證；MCU 的 ESP32 平台部署尚未完成 |
 
 ## GNSS（ESP32-S3）

@@ -52,6 +52,7 @@ register_fprime_module(
         ${LINK_DRIVER_DEP}
         Components_Wireless_UplinkAuth
         Components_Gnss_GnssDriver
+        Components_Wireless_UmbilicalLink
 )
 
 # M1：ESP32-S3 腳位表編譯期選 DsMcu（Components/MCU/Platform/Esp32S3Pins.hpp 的 Board 別名）

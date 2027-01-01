@@ -73,6 +73,9 @@ module DsMcu {
     """
   }
 
+  @ 箭體 ↔ 發射架 臍帶鏈路外殼（#37-3；UART2 GPIO47／48 硬體延後處理，未接 bitIn／UART 前維持 fail-safe）
+  instance umbilicalLink: Components.UmbilicalLink base id 0x8500
+
   @ 電源組 NvFlags；SIL 用 RAM 後端（ESP32 換 NVS 後端）
   instance nvFlags: Components.NvFlags base id 0x6100 \
   {

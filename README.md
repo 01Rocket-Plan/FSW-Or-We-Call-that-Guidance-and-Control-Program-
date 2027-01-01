@@ -57,13 +57,13 @@
 
 | 部署 | 1 kHz | 100 Hz | 1 Hz | 看哪裡 |
 |---|---|---|---|---|
-| DsMcu | silImuFeed → estimator → flightMode → controller → actuatorMgr → platform（照資料流排） | baroDriverSim → tlmSend → comQueue → linkDriver（WifiDriverSim，無線下行鏈）→ gnssDriver | F´ 標準服務（CdhCore.tlmSend、fileDownlink、ComCcsds.comQueue、cmdDisp、health…） | [`topology.fpp`](Deployments/DsMcu/Top/topology.fpp#L76)、[`DsMcuTopology.cpp`](Deployments/DsMcu/Top/DsMcuTopology.cpp#L11) |
+| DsMcu | silImuFeed → estimator → flightMode → controller → actuatorMgr → platform（照資料流排） | baroDriverSim → tlmSend → comQueue → linkDriver（WifiDriverSim，無線下行鏈）→ gnssDriver → umbilicalLink（內部節流至 10 Hz） | F´ 標準服務（CdhCore.tlmSend、fileDownlink、ComCcsds.comQueue、cmdDisp、health…） | [`topology.fpp`](Deployments/DsMcu/Top/topology.fpp#L76)、[`DsMcuTopology.cpp`](Deployments/DsMcu/Top/DsMcuTopology.cpp#L11) |
 | UsMcu | flightMode → chuteServoDriverSim → platform | usMpu6050 → sdLogger → gnssDriver → tlmSend → comQueue → linkDriver（WifiDriverSim，無線下行鏈） | F´ 標準服務、usDht22 | [`topology.fpp`](Deployments/UsMcu/Top/topology.fpp#L62) |
 | PadMcu | padController | — | F´ 標準服務 | [`topology.fpp`](Deployments/PadMcu/Top/topology.fpp#L59) |
 | DsCam | — | dsCam.sched100Hz、sdLogger | dsCam.sched1Hz、F´ 標準服務 | [`topology.fpp`](Deployments/DsCam/Top/topology.fpp#L59) |
 | UsCam | — | usCam.sched100Hz、sdLogger | usCam.sched1Hz、F´ 標準服務 | [`topology.fpp`](Deployments/UsCam/Top/topology.fpp#L59) |
 
-元件 README 裡預定、但尚未接線的速率：ImuDriver 1 kHz、UmbilicalLink 10 Hz（TlmSend 已在 DsMcu rg100Hz，P1 `rateDiv=10` 約 10 Hz）。DsMcu 尚未接線的連線列在 [`topology.fpp` 的 DsChain 註解](Deployments/DsMcu/Top/topology.fpp#L111)。
+元件 README 裡預定、但尚未接線的速率：ImuDriver 1 kHz（TlmSend 已在 DsMcu rg100Hz，P1 `rateDiv=10` 約 10 Hz）。DsMcu 尚未接線的連線列在 [`topology.fpp` 的 DsChain 註解](Deployments/DsMcu/Top/topology.fpp#L111)。
 
 ### 飛控（MCU）
 | 看什麼 | 路徑 | 說明 |
@@ -96,7 +96,7 @@
 | 發射台全部參數（倒數、推力確認、鬆夾持期限、逾時） | [`PadController.fpp`](Components/Wireless/PadController/PadController.fpp#L43) | `countdown_s`、`thrustConfirm_s`、`releaseDeadline_s`、`groundLinkTimeout_s`、`umbilicalTimeout_s`、`padVmin_V`… |
 | 箭↔架、架↔地面三條鏈路與幀格式 | [`Components/Wireless/PadLink/README.md`](Components/Wireless/PadLink/README.md)、[`PadLinkCodec.hpp`](Components/Wireless/PadLink/PadLinkCodec.hpp) | 鬆夾持由架決定，箭用 ready 否決 |
 | 地面指令驗證閘 | [`PadCmdGate.hpp`](Components/Wireless/PadLink/PadCmdGate.hpp) | ARM／LAUNCH 等指令要先過驗證；驗證器尚未接，部署停在 SAFE |
-| 臍帶（箭端） | [`Components/Wireless/UmbilicalLink/`](Components/Wireless/UmbilicalLink/README.md) | `padStatusOut` → FlightMode 尚未接線 |
+| 臍帶（箭端） | [`Components/Wireless/UmbilicalLink/`](Components/Wireless/UmbilicalLink/README.md) | DsMcu 已接入 F´ 外殼與排程；`padStatusOut` → FlightMode 尚未接線，另開 PR，須 Edward 明確同意並本人合併 |
 
 ### 無線與地面站
 | 看什麼 | 路徑 | 說明 |
