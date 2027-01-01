@@ -30,9 +30,9 @@
 | SD 紀錄 | 上下級都有 SD 卡，兩級都用 SPI | `SdLogger` 已支援 DS_LOG／US_LOG；硬體 SPI 後端待接 |
 | 上級雲台 | 取消 | S2：雲台實例與腳位已移除；`ServoRole.GIMBAL` 只保留數值。上行 opcode `0x0200` 的 HMAC 豁免與白名單項目已移除，預設全部上行指令一律需要 HMAC |
 | GNSS | 上下級正式 PCB 各有一顆，皆接 UART1 GPIO17／18；先沿用 TEL0157，各級型號待定 | `GnssDriver`（TEL0157），尚未接線 |
-| 下級相機 DsCam | XIAO ESP32S3，尾端外掛 | DsCam 部署仍假設 ESP32-CAM（OV2640），**待相機組改為 XIAO ESP32S3** |
-| 上級相機 | XIAO ESP32S3，上級底部朝下 | 仍寫 OV7670，**待相機組改** |
-| 相機接線 | 兩級相機都以導線接到相機板腳位，連接 MCU（CamLink，採用 I2C）與 SD 卡；由各級供電系統以一條電源線向下插到相機板供電 | `ICamLink.hpp` 的 I2C 腳位仍是 placeholder |
+| 下級相機 DsCam | XIAO ESP32S3，尾端外掛 | DsCam 部署已改為 XIAO ESP32S3（型號 `XIAO_ESP32S3`） |
+| 上級相機 | XIAO ESP32S3，上級底部朝下 | UsCam 部署已改用共用的 `Esp32CamSim`（XIAO ESP32S3）；舊 OV7670 驅動移到備用分支 `Camera/ov7670-spare` |
+| 相機接線 | 兩級相機都以導線接到相機板腳位，連接 MCU（CamLink，採用 I2C）與 SD 卡；由各級供電系統以一條電源線向下插到相機板供電 | CamLink I2C（PR #104 已定案並合併）：相機側 XIAO ESP32S3 SDA GPIO5（D4）／SCL GPIO6（D5），飛控側 GPIO8（SDA）／GPIO9（SCL），7-bit 位址 0x2A；常數見 Components/Camera/DsCam/ICamLink.hpp，與 main 相同；尚未硬體實測 |
 | 電源 | 下級 4×AA（應為鹼性，未確認）；上級 4×AAA 串聯（每座 2 顆，兩座串聯）；可加小型穩壓；欠壓門檻待電源組定 | `PowerMonitor` 門檻預設 0.0 |
 | 箭對架 UART、夾持槽、發射架 | 延後處理（TBD） | DsMcu 預留 UART2：GPIO47／48 |
 
@@ -43,8 +43,8 @@
 |---|---|---|---|---|
 | DsMcu | DS 飛控 MCU | 有（Controller／ActuatorMgr／ServoDriver） | ✅ Linux SIL | 1 kHz 即時鏈；級間分離判斷與分離舵機 |
 | UsMcu | US 飛控 MCU | **無** | ✅ Linux SIL | 感測、紀錄、上級傘；感測驅動待接 |
-| DsCam | XIAO ESP32S3（硬體定案；部署程式仍是 ESP32-CAM） | — | ✅ Linux SIL | 不併入 DsMcu；Sim 不產生像素 |
-| UsCam | XIAO ESP32S3（硬體定案；部署程式仍是 OV7670） | — | ✅ Linux SIL | 不併入 UsMcu |
+| DsCam | XIAO ESP32S3 | — | ✅ Linux SIL | 不併入 DsMcu；Sim 不產生像素 |
+| UsCam | XIAO ESP32S3 | — | ✅ Linux SIL | 不併入 UsMcu；與 DsCam 共用 `Esp32CamSim`，Sim 不產生像素 |
 | PadMcu | 發射架 ESP32 | — | ✅ Linux SIL | 不上箭；發射許可互鎖、點火、夾持（Issue #24）；驗證器與 I/O 驅動未接 → 停在 SAFE |
 
 ## 重要程式路徑索引
@@ -118,8 +118,8 @@
 | 氣壓計（BME680） | [`Components/EnvSensing/BaroDriver/`](Components/EnvSensing/BaroDriver/README.md) | DsMcu 用 `baroDriverSim` @ 100 Hz |
 | US MPU6050、DHT22（只記錄） | [`UsMpu6050/`](Components/EnvSensing/UsMpu6050/README.md)、[`UsDht22/`](Components/EnvSensing/UsDht22/README.md) | 尚未接線 |
 | GNSS（TEL0157） | [`Components/Gnss/GnssDriver/`](Components/Gnss/GnssDriver/README.md)、[`GnssDriverSim/`](Components/Gnss/GnssDriverSim/GnssDriverSim.cpp) | 失鎖表在 README；尚未接線 |
-| 上級相機 UsCam（硬體為 XIAO ESP32S3；現有程式仍是 OV7670，主相機） | [`Components/Camera/Ov7670Driver/`](Components/Camera/Ov7670Driver/README.md) | UsCam 部署用 `Ov7670DriverSim` |
-| 下級相機 DsCam（硬體為 XIAO ESP32S3；現有程式仍是 ESP32-CAM 模組，內建 OV2640） | [`Components/Camera/DsCam/`](Components/Camera/DsCam/README.md)、[`CamTiming.hpp`](Components/Camera/DsCam/CamTiming.hpp) | DsCam 部署用 `Esp32CamSim`；共用型別在 [`CamTypes/`](Components/Camera/CamTypes/README.md) |
+| 上級相機 UsCam（XIAO ESP32S3） | [`Components/Camera/DsCam/`](Components/Camera/DsCam/README.md) | UsCam 部署用 `Esp32CamSim`（角色 `US_CAM`），與 DsCam 共用 |
+| 下級相機 DsCam（XIAO ESP32S3） | [`Components/Camera/DsCam/`](Components/Camera/DsCam/README.md)、[`CamTiming.hpp`](Components/Camera/DsCam/CamTiming.hpp) | DsCam 部署用 `Esp32CamSim`；共用型別在 [`CamTypes/`](Components/Camera/CamTypes/README.md) |
 | SD 紀錄 | [`Components/Recorder/SdLogger/`](Components/Recorder/SdLogger/README.md) | 紀錄頻道 ID 在 [`RecordChannels.hpp`](Components/Recorder/SdLogger/RecordChannels.hpp) |
 | 遙測／事件字典（頻道名、APID） | [`TELEMETRY_EVENT_DICTIONARY.md`](Components/Recorder/TELEMETRY_EVENT_DICTIONARY.md) | |
 | 電壓監測、欠壓分級 | [`Components/Power/PowerMonitor/`](Components/Power/PowerMonitor/README.md)、[`UvState/`](Components/Power/PowerMonitor/UvState/README.md) | NOMINAL／UV_WARN／UV_SHED／UV_CRITICAL；接到 ActuatorMgr／FlightMode 尚未接線 |

@@ -18,6 +18,10 @@ class Esp32CamSim final : public Esp32CamSimComponentBase, private ICamSink {
   //! 之後 RESET／CAPTURE_STOP 照指令走。真機元件 Esp32Cam 沒有這個。
   void configureSil(bool autoPowerOn, bool autoCapture);
 
+  //! 部署設定型號與角色（上下級共用同一個 Sim）：DsCam 用 DS_CAM、UsCam 用 US_CAM，型號都是 XIAO_ESP32S3。
+  //! 同時設定核心與模擬器件回報的 model／role（自檢時比對）。請在 startTasks 前呼叫。
+  void configureIdentity(CamModel model, CamRole role);
+
  private:
   void sched1Hz_handler(FwIndexType portNum, U32 context) override;
   void sched100Hz_handler(FwIndexType portNum, U32 context) override;
@@ -26,11 +30,19 @@ class Esp32CamSim final : public Esp32CamSimComponentBase, private ICamSink {
   void RESET_cmdHandler(FwOpcodeType opCode, U32 cmdSeq) override;
   void CAPTURE_START_cmdHandler(FwOpcodeType opCode, U32 cmdSeq) override;
   void CAPTURE_STOP_cmdHandler(FwOpcodeType opCode, U32 cmdSeq) override;
+  void STOP_cmdHandler(FwOpcodeType opCode, U32 cmdSeq) override;
   void SIM_INJECT_cmdHandler(FwOpcodeType opCode, U32 cmdSeq, U8 fault) override;
+  void SIM_SET_FRAME_cmdHandler(FwOpcodeType opCode, U32 cmdSeq, U8 enable) override;
 
   void onStateChange(CamState from, CamState to) override;
   void onFault(CamFault code, uint32_t detail) override;
   void onPhotoEmitted(uint32_t photoNumber, uint32_t recFrameRef) override;
+  void onSensorDetected(CamSensor sensor, uint16_t pid) override;
+  void onRecoverAttempt(uint32_t attempt, uint32_t limit) override;
+
+  void parameterUpdated(FwPrmIdType id) override;
+  void parametersLoaded() override;
+  void loadParams();
 
   void writeTlm();
   void respond(FwOpcodeType opCode, U32 cmdSeq, Esp32CamCmdResult r);

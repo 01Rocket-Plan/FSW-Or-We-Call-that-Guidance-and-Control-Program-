@@ -1,4 +1,4 @@
-// ILocalSdStore：ESP32-CAM 板上 SD 卡完整錄影抽象
+// ILocalSdStore：相機板（XIAO ESP32S3）本機 SD 卡完整錄影抽象
 // 規則：錄影留在相機模組本機 SD，不進飛控遙測、不經 ICamLink。
 #ifndef COMPONENTS_CAMERA_DSCAM_ILOCALSDSTORE_HPP
 #define COMPONENTS_CAMERA_DSCAM_ILOCALSDSTORE_HPP
