@@ -58,7 +58,7 @@
 | 部署 | 1 kHz | 100 Hz | 1 Hz | 看哪裡 |
 |---|---|---|---|---|
 | DsMcu | silImuFeed → estimator → flightMode → controller → actuatorMgr → platform（照資料流排） | baroDriverSim → tlmSend → comQueue → linkDriver（WifiDriverSim，無線下行鏈）→ gnssDriver → umbilicalLink（內部節流至 10 Hz） | F´ 標準服務（CdhCore.tlmSend、fileDownlink、ComCcsds.comQueue、cmdDisp、health…） | [`topology.fpp`](Deployments/DsMcu/Top/topology.fpp#L76)、[`DsMcuTopology.cpp`](Deployments/DsMcu/Top/DsMcuTopology.cpp#L11) |
-| UsMcu | flightMode → chuteServoDriverSim → platform | usMpu6050 → sdLogger → gnssDriver → tlmSend → comQueue → linkDriver（WifiDriverSim，無線下行鏈） | F´ 標準服務、usDht22 | [`topology.fpp`](Deployments/UsMcu/Top/topology.fpp#L62) |
+| UsMcu | usBreakwire → flightMode → chuteServoDriverSim → platform | usMpu6050 → sdLogger → gnssDriver → tlmSend → comQueue → linkDriver（WifiDriverSim，無線下行鏈） | F´ 標準服務、usDht22 | [`topology.fpp`](Deployments/UsMcu/Top/topology.fpp#L62) |
 | PadMcu | padController | — | F´ 標準服務 | [`topology.fpp`](Deployments/PadMcu/Top/topology.fpp#L59) |
 | DsCam | — | dsCam.sched100Hz、sdLogger | dsCam.sched1Hz、F´ 標準服務 | [`topology.fpp`](Deployments/DsCam/Top/topology.fpp#L59) |
 | UsCam | — | usCam.sched100Hz、sdLogger | usCam.sched1Hz、F´ 標準服務 | [`topology.fpp`](Deployments/UsCam/Top/topology.fpp#L59) |

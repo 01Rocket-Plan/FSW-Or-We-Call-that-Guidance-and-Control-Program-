@@ -90,6 +90,25 @@ struct FmParams {
   float t_watchdog_s = 20.0f;      //!< FM-06 看門狗
   float t_imu_stale_s = 0.020f;    //!< FM-02 IMU 停更新門檻
   float a_high_mps2 = 5.0f;        //!< FM-14 accel_high＝accel_u > 這個（SSS 夾具定義）
+
+  // --- [FM-18b] 上級斷線偵測分離邏輯（Edward 2026-12-31 授權）---
+  // 推算全部來自 repo 既有參數，須滿足 T_lock < T_Lock1 < T_Lock2：
+  //   T_lock  = t_burnout_min_s (0.40) + t_sep_inhibit_s (0.80) = 1.20 s（1200 ms）
+  //   T_Lock1 = t_burnout_min_s (0.40) + t_sep_backup_s  (3.00) = 3.40 s（3400 ms）
+  //   T_Lock2 = t_burnout_max_s (8.00) + t_sep_backup_s (3.00) + t_chute_us_s (1.50) = 12.5 s（12500 ms）
+  float t_us_sep_lock_s = 1.20f;      //!< T_lock：離台起算鎖定時間；之前斷線一律不採信（Abort 例外）
+  float t_us_sep_lock1_s = 3.40f;     //!< T_Lock1：離台起算單獨斷線允許時間；之前須 MPU ±Δt 雙重確認，之後斷線即開始讀秒
+  float t_us_backup_s = 12.5f;        //!< T_Lock2（T_us_backup）：離台起算上級備援計時器；時間到不論斷線與 MPU 一律立刻開傘
+  float a_us_sep_spike_mps2 = 15.0f;  //!< MPU6050 分離加速度尖峰門檻（三軸合量 |a| ≥ 15 m/s²）
+  float t_us_sep_window_s = 0.150f;   //!< ±Δt（150 ms／150 拍）：斷線前後容許的 MPU6050 尖峰比對窗
+  float t_us_bw_debounce_s = 0.020f;  //!< 斷線軟體去彈跳窗（20 ms／20 拍，同 n_accel_s／n_burnout_s）
+
+  // --- [FM-18c] 發射台上 MPU6050 自檢（Edward 2026-12-31 決定）---
+  float a_us_mpu_pad_tol_mps2 = 5.0f;      //!< 靜置合理範圍：| |a| − 9.80665 | ≤ 此值（沿用 a_liftoff_mps2＝5.0，離台門檻以下的偏差都算靜置）
+  float t_us_mpu_pad_fault_s = 1.00f;      //!< 不健康（缺資料／過期／非有限／不合理）連續滿這麼久 → NO-GO（1000 ms）
+  float t_us_mpu_pad_recover_s = 1.00f;    //!< NO-GO 後健康連續滿這麼久 → 解除 NO-GO（1000 ms）
+  float t_us_bw_pad_fault_s = 1.00f;       //!< 發射台上斷線去彈跳後為斷開，連續滿這麼久 → NO-GO（1000 ms）
+  float t_us_bw_pad_recover_s = 1.00f;     //!< 斷線 NO-GO 後去彈跳後為連著，連續滿這麼久 → 解除 NO-GO（1000 ms）
 };
 
 // ----------------------------------------------------------------------
@@ -124,6 +143,10 @@ struct FmInputs {
   bool contact_ds = false;      //!< 下級著地
   bool contact_us = false;      //!< 上級著地
   bool sep_ok = false;          //!< FM-12 分離條件（門檻未定 gates D14；目前永遠 false → 走 4 s）
+
+  // --- 上級 MPU6050（UsMcu：usMpu6050.mpuOut → flightMode.mpuIn）---
+  bool mpu_valid = false;           //!< MPU6050 樣本有效且未過期
+  float mpu_accel_mag_mps2 = 0.0f;  //!< 感測器原生三軸加速度合量 |accel_sensor_mps2|（與擺向無關）
 };
 
 //! 地面指令（SSS GroundCmd）。repo：箭上地面指令走 LoRa＋UplinkAuth（HMAC）；
@@ -149,6 +172,24 @@ struct FmState {
   bool sep_fired = false, chute_ds_fired = false, chute_us_fired = false;
   bool abort_done = false, fire_latched = false, us_chute_inhibit = false;
   bool pulse_sep = false, pulse_chute_ds = false, pulse_chute_us = false;
+
+  // --- [FM-18b] 上級斷線偵測跨拍記憶 ---
+  uint32_t us_bw_open_ticks = 0;         //!< 斷線連續 HIGH 拍數（去彈跳，1 拍＝1 ms）
+  bool us_bw_debounced = false;          //!< 斷線去彈跳後狀態（true＝已斷開）
+  bool us_bw_seen_intact = false;        //!< 開機以來是否見過斷線連著（false＝從開機起一路斷開）
+  bool us_bw_broken_at_boot = false;     //!< 開機時斷線即已斷（未見過連著即完成去彈跳）→ 走退回做法
+  bool us_bw_broken_after_lock = false;  //!< T_lock 之後斷開且目前仍維持斷開（供 T_lock～T_Lock1 雙重確認）
+  bool us_sep_suspect = false;           //!< T_lock～T_Lock1 僅見斷線、尚未獲 MPU 確認（可疑）
+  double t_us_bw_break_s = -1.0;         //!< 最近一次 T_lock 後去彈跳斷線時刻（<0＝無）
+  double t_us_mpu_spike_s = -1.0;        //!< 最近一次 MPU6050 分離尖峰時刻（<0＝無）
+
+  // --- [FM-18c] 發射台上 MPU6050 自檢跨拍記憶 ---
+  uint32_t us_mpu_bad_ticks = 0;   //!< 發射台上 MPU 連續不健康拍數
+  uint32_t us_mpu_good_ticks = 0;  //!< NO-GO 後 MPU 連續健康拍數
+  bool us_mpu_nogo = false;        //!< 上級 MPU 異常，禁止發射（只在發射台上判定；離台後凍結、不影響飛行邏輯）
+  uint32_t us_bw_pad_bad_ticks = 0;   //!< 發射台上斷線（去彈跳後）連續斷開拍數
+  uint32_t us_bw_pad_good_ticks = 0;  //!< 斷線 NO-GO 後（去彈跳後）連續連著拍數
+  bool us_bw_nogo = false;           //!< 上級斷線未接好，禁止發射（只在發射台上判定；離台後凍結、不影響飛行邏輯）
 };
 
 //! 事件（SSS FswEvent 的 name）。
@@ -166,6 +207,12 @@ enum class FmEvent : uint8_t {
   CMD_CHUTE_US,
   SIDE_CHUTE,
   SEP_FAIL,
+  US_SEP_SUSPECT,
+  US_BACKUP_CHUTE,
+  US_MPU_NOGO,
+  US_MPU_GO,
+  US_BW_NOGO,
+  US_BW_GO,
 };
 
 constexpr int kFmMaxEvents = 8;
@@ -230,6 +277,10 @@ struct FmOutputs {
   bool chuteDs = false;             //!< 單拍脈衝 → chuteCmdOut（驅動元件尚無）
   bool chuteDsSide = false;         //!< SEP_FAIL 側傘
   bool chuteUs = false;
+  bool usSepSuspect = false;  //!< [FM-18b] 上級斷線可疑狀態（T_lock～T_Lock1 僅見斷線、待 MPU 或 T_Lock1）
+  bool usMpuNoGo = false;     //!< [FM-18c] 發射台上 MPU6050 自檢：true＝上級 MPU 異常，禁止發射
+  bool usBreakwireNoGo = false;  //!< [FM-18c] 發射台上斷線自檢：true＝上級斷線未接好，禁止發射
+  bool usLaunchNoGo = false;     //!< [FM-18c] usMpuNoGo ∨ usBreakwireNoGo
   FmEvent events[kFmMaxEvents] = {};
   int nEvents = 0;
 };

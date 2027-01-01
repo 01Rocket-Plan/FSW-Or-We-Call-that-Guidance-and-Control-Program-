@@ -88,15 +88,81 @@
 
 D12 或已驗證中止 → ABORT：立刻分離＋開傘各一次；之後開關斷 → LS_DESCENT，5 s 沒斷 → SEP_FAIL。
 
-### 上級（US）
-開關斷 → US_COAST → 1.5 s 開上級傘（定案硬體：1×SG90，依計時器）→ US_CHUTE → 著地 → US_LANDED。
+### 上級（US）：斷線偵測＋時間分門＋MPU6050 確認（FM-18b，Edward 2026-12-31 授權）
+
+硬體介面：上級分離訊號改用斷線偵測，接 UsMcu **GPIO21**（外部 10 kΩ 上拉到 3.3 V，斷線環路接 GND；連著讀 LOW → `sepSwitchOpen=false`，斷開讀 HIGH → `sepSwitchOpen=true`）。已由 `Mcu.BreakwireDriver`（Base ID `0x1480`，接在 `rg1kHz` 的 `flightMode` 之前）接到 `flightMode.discreteIn`，開機時依 FPP 參數 `usBreakwireGpio`（預設 `21`）設定腳位：ESP32（`ESP_PLATFORM`）以輸入無內部上下拉直接讀 GPIO；Linux SIL 使用預設連著（LOW）的 `SimBreakwireHal`。不新增遙測頻道。另一支點火聯鎖 PR 會把斷線從被動環路改成 UsMcu GPIO21 與 DsMcu GPIO21 之間的一條導線加兩級共地（兩條線在分離時一起扯斷），本分支描述的仍是被動環路。
+
+上級沒有臍帶與級間鏈路，離台時刻（`t_liftoff_s`）由 `usMpu6050.mpuOut[1] -> flightMode.mpuIn` 確認：當 MPU6050 三軸加速度合量淨加速度 `|a| - 9.80665 > a_liftoff_mps2`（5.0 m/s²）連續滿 `n_accel_s`（20 ms／20 拍）時閂鎖離台時刻（沿用既有離台門檻，下級離架觸發邏輯完全不動）。
+
+斷線軟體去彈跳：`sepSwitchOpen` 須連續 HIGH 滿 `t_us_bw_debounce_s`（**20 ms／20 拍**）才算有效斷開；任何短於 20 ms 的震動瞬斷／抖動都會歸零重算、不誤判。
+
+#### 退回做法（Edward 授權：寧可早開，不能不開）
+三段時間與 `T_Lock2` 都必須先閂鎖到離台（`t_liftoff_s ≥ 0`）才會起算。若遇到以下情況，上級永遠無法閂鎖離台，原本會導致傘打不開：
+- MPU6050 在發射台上就故障或沒資料；
+- `UsMpu6050` 因靜置誤觸發 `FAULT_STUCK` 停送樣本且不會恢復；
+- 上級在飛行中重開機（RAM 清空、`t_liftoff_s` 回到 `-1`，滑行段加速度近 0 不會重新閂鎖）。
+
+因此規定：**只要尚未閂鎖離台（`t_liftoff_s < 0`），或開機時斷線已經是斷的（從開機起未見過連著即完成去彈跳）**，一律退回舊做法：斷線去彈跳完成後**直接進 `US_COAST` 開始 `t_chute_us_s`（1.5 s）開傘讀秒**。`us_bw_broken_at_boot` 一旦設為 true 就不會清除（直到重開機）。
+- **取捨（照實註明）**：在發射台上尚未離台時，如果不小心把斷線扯斷超過 20 ms，退回做法會啟動 1.5 s 讀秒並開傘（19 ms 以內的短暫抖動仍會被去彈跳濾掉）。這是為了讓飛行中 MPU 失效或重開機時，偵測到去彈跳後的斷線仍能開傘而接受的取捨；若未閂鎖離台且斷線一直讀到連著，上級的開傘邏輯不會開傘；發射台上 MPU 故障由自檢擋下（另一支點火聯鎖 PR 合併後才生效），滑行段重開機則是已知剩餘風險（見下方「未閂鎖離台且斷線一直連著」）。
+
+#### 時間軸（已閂鎖離台且開機時斷線連著；全由 `t_liftoff_s` 起算，`T_lock < T_Lock1 < T_Lock2`）
+
+| 時間區間 | 條件 | 動作 |
+|---|---|---|
+| **未閂鎖離台／開機時斷線已斷** | 去彈跳後斷線斷開 | **退回舊做法**：直接進 `US_COAST`，開始 `t_chute_us_s`（1.5 s）開傘讀秒（含發射台誤扯） |
+| **0 ～ `T_lock`**（< 1.20 s／1200 ms） | 斷線斷開 | 當下不採信（不進讀秒、不標可疑）；**Abort 例外**（離台後收到已驗證 Abort 立即進 `US_CHUTE_INHIBIT`） |
+| **`T_lock` ～ `T_Lock1`**（1.20 s ～ 3.40 s） | 去彈跳後斷線 **且** MPU6050 在斷線前後 **±Δt（±150 ms）** 內測得**有限**加速度尖峰 `|a| ≥ 15.0 m/s²`（排除 `NaN`／`Inf`） | 進 `US_COAST`，開始 `t_chute_us_s`（1.5 s）開傘讀秒 |
+| **`T_lock` ～ `T_Lock1`**（1.20 s ～ 3.40 s） | 只有斷線、MPU6050 未在 ±150 ms 內確認（含 `NaN`／`Inf`） | 標為可疑（`us_sep_suspect`，發事件 `UsSepSuspect`），維持 `US_WAIT`、暫不讀秒 |
+| **≥ `T_Lock1`**（≥ 3.40 s／3400 ms） | **電位判斷**：只要去彈跳後斷線是斷的（包含 `T_lock` 前就斷且一路斷著者，以及先前標為可疑且仍斷開者） | 進 `US_COAST`，開始 `t_chute_us_s`（1.5 s）開傘讀秒，不再等 MPU6050 |
+| **≥ `T_Lock2`**（≥ 12.5 s／12500 ms，`T_us_backup`） | 不論斷線與 MPU6050 讀值（除非已 Abort 禁傘或已開傘） | **立刻開傘**（進 `US_CHUTE`，發 `UsBackupChuteCommanded` 與 `ChuteUsCommanded`） |
+
+- **Abort 與 `T_Lock2` 的現行行為（待 Edward 確認）**：目前離台後收到已驗證 Abort 會設 `us_chute_inhibit=true` 並進入 `US_CHUTE_INHIBIT`，**連 `T_Lock2` 也不會開傘**。此項正在等 Edward 確認最終語意，確認前先維持現行寫法。
+
+開傘後（`US_CHUTE`）著地接觸或離台滿 `t_land_max_s`（50 s）→ `US_LANDED`。
+
+#### 上級分離參數推算依據（全部來自 repo 既有參數）
+- **`t_us_sep_lock_s`（`T_lock`）＝ 1.20 s（1200 ms）**：`t_burnout_min_s (0.40 s) + t_sep_inhibit_s (0.80 s) = 1.20 s`。依下級 FM-11／FM-12 規則，離台後 0.40 s 前不得判燃盡、進 COAST 後 0.80 s 內禁止分離，因此 1.20 s 前不可能有正常分離，且嚴格早於預定分離時間（≥ 3.40 s）。
+- **`t_us_sep_lock1_s`（`T_Lock1`）＝ 3.40 s（3400 ms）**：`t_burnout_min_s (0.40 s) + t_sep_backup_s (3.00 s) = 3.40 s`。此為預定分離的最早可能時刻；進入此區間後若 MPU6050 失效，單憑斷線即可啟動 1.5 s 開傘讀秒。
+- **`t_us_backup_s`（`T_Lock2`／`T_us_backup`）＝ 12.5 s（12500 ms）**：`t_burnout_max_s (8.0 s) + t_sep_backup_s (3.0 s) + t_chute_us_s (1.5 s) = 12.5 s`。即使在最長燃盡窗（8.0 s）下，正常分離加上 1.5 s 開傘讀秒也在 12.5 s 完成，不會搶在正常流程前誤觸。`T_Lock2` 只在已閂鎖離台後才會作用；已閂鎖離台後，若未 Abort 禁傘且尚未開傘，即使斷線壞、MPU 壞或兩者皆壞，時間到仍會備援開傘（未閂鎖離台時 `T_Lock2` 不會開傘；發射台上 MPU 故障由自檢拒絕點火，前提是另一支點火聯鎖 PR 已合併，滑行段重開機加上斷線一直讀到連著仍是已知剩餘風險，見下方「未閂鎖離台且斷線一直連著」）。注意：`t_sep_backup_s`（3.0 s）是下級下令分離的計時器，維持原狀不拿來當上級備援。
+- **`a_us_sep_spike_mps2` ＝ 15.0 m/s²**：MPU6050 採感測器原生三軸合量 `|accel_sensor_mps2|`（不受板子擺向影響）。滑行段阻力合量遠低於 1 g（9.81 m/s²），15.0 m/s²（約 1.53 g）可明確區分彈簧分離脈衝與滑行雜訊，且遠低於 MPU6050 飽和門檻（156 m/s²）。
+- **`t_us_sep_window_s`（±Δt）＝ 0.150 s（150 ms／150 拍）**：`UsMpu6050` 跑 `rg100Hz`（10 ms 一筆）、斷線去彈跳 20 ms，±150 ms 涵蓋前後約 15 筆取樣，足以吸收彈簧推開與斷線拉斷之間的機械時差，又遠小於開傘讀秒（1500 ms）。
+- **`t_us_bw_debounce_s` ＝ 0.020 s（20 ms／20 拍）**：與既有 `n_accel_s`（20 ms）、`n_burnout_s`（20 ms）一致，濾除震動瞬斷。
+
+#### 失效保底行為
+- **斷線壞（永遠沒斷，已閂鎖離台）**：過 `T_Lock2`（12.5 s）立刻備援開傘。
+- **MPU6050 離台後失效（無尖峰／FAULT 停送）**：斷線在 `T_Lock1` 後（含 `T_lock` 前就斷且一路斷著者，或先前標可疑至 `T_Lock1` 仍斷開者）啟動 1.5 s 讀秒開傘；若連斷線也沒斷，由 `T_Lock2` 開傘。
+- **兩者都壞（離台後）**：由 `T_Lock2`（12.5 s）立刻備援開傘。
+- **MPU6050 在發射台上就壞／`FAULT_STUCK` 誤殺／飛行中重開機**：未閂鎖離台（或開機時斷線已斷）時走**退回做法**——斷線去彈跳後直接進 `t_chute_us_s`（1.5 s）開傘讀秒。本分支的 FM-18c 自檢只會發 NO-GO 事件給地面站，無法自行擋下發射；另一支點火聯鎖 PR 合併後，發射台上的 NO-GO 才會真正拒絕點火。
+- **未閂鎖離台且斷線一直連著（雙重故障，Edward 決定）**：若始終未閂鎖離台，**而且**斷線一直讀到連著，上級的開傘邏輯會一直停在 `US_WAIT`，傘不會開；`T_Lock2` 和退回做法在這種情況下都不會開傘。本次不改分離或開傘邏輯，依原因分兩種情況說明：
+  - **MPU6050 在發射台上故障或 `FAULT_STUCK`**：由發射台上自檢（FM-18c）送出 NO-GO（`UsMpuNoGo`），拒絕點火來擋下。**只有另一支點火聯鎖 PR 合併後才會真正擋下發射**：該 PR 把上級的 `UsMpuNoGo`／`UsBreakwireNoGo` 經兩級之間的斷線送到 DsMcu，DsMcu 收到後撤掉臍帶 `RocketStatus.ready`，PadMcu 就不點火。**在該 PR 合併前，NO-GO 只是事件，不會擋下發射**；若此時仍在 MPU 故障狀態下發射，上級未閂鎖離台且斷線一直讀到連著，傘一樣不會開。
+  - **已知剩餘風險（滑行段重開機＋斷線故障）**：上級在滑行段重開機、沒有重新閂鎖離台，**而且**斷線一直讀到連著，這種雙重故障仍是已知剩餘風險：上級會一直停在 `US_WAIT`，傘不會開。發射台上自檢在離台後已停止；點火聯鎖 PR 合併後也無法處理這種飛行中的情況。
+
+### 發射台上自檢（FM-18c，Edward 2026-12-31 決定）
+
+目的：在**尚未離台**時，上級自己檢查 MPU6050 與斷線健康度，有問題就透過 F´ 事件通知地面站（NO-GO）。**注意：在本分支中，NO-GO 只是給地面站的事件通知，上級無法自行擋下發射**；另一支點火聯鎖 PR 合併後，才會把上級 NO-GO 經兩級之間的斷線送到 DsMcu 並撤掉臍帶 `RocketStatus.ready`，使 PadMcu 不點火。若真在 MPU 異常狀態下發射且未閂鎖離台，上節的退回做法只有在斷線去彈跳後為斷開時才會開始開傘讀秒；若斷線一直讀到連著，傘不會開（見上方「未閂鎖離台且斷線一直連著」）。時間規則（`T_lock`／`T_Lock1`／`T_Lock2`）不變，不加燃盡判斷。
+
+| 檢查項目 | 不健康的條件 | 連續滿 | NO-GO 事件（warning high） | 恢復條件 | 恢復事件 |
+|---|---|---|---|---|---|
+| MPU6050 | 沒收到樣本、樣本過期或無效（外殼：超過 50 ms 沒有新的有效樣本就標無效）、合量非有限（NaN／Inf）、或靜置不合理：`\| \|a\| − 9.80665 \| > a_us_mpu_pad_tol_mps2` | `t_us_mpu_pad_fault_s`＝1.00 s（1000 ms／1000 拍） | `UsMpuNoGo`：「上級 MPU 異常，禁止發射」 | NO-GO 後健康連續滿 `t_us_mpu_pad_recover_s`＝1.00 s | `UsMpuGo`：「上級 MPU 恢復正常，解除禁止發射」 |
+| 斷線（GPIO21） | 去彈跳後為斷開（HIGH）；去彈跳同 `t_us_bw_debounce_s`＝20 ms，短於 20 ms 的抖動不算斷開 | `t_us_bw_pad_fault_s`＝1.00 s（1000 ms／1000 拍），從去彈跳成立那一拍起算 | `UsBreakwireNoGo`：「上級斷線未接好，禁止發射」 | NO-GO 後去彈跳後為連著（LOW）連續滿 `t_us_bw_pad_recover_s`＝1.00 s | `UsBreakwireGo`：「上級斷線恢復接好，解除禁止發射」 |
+
+- 兩個檢查各自計數：連續不健康中途出現一拍健康就重新計數；恢復中途出現一拍不健康也重新計數。事件只在狀態改變時各發一次。
+- 合併結果：`FmOutputs.usLaunchNoGo = usMpuNoGo ∨ usBreakwireNoGo`（core 輸出；沒有新增遙測頻道）。
+- 離台後：兩項檢查停止，旗標凍結在離台前的值，**不參與任何飛行判斷**。NO-GO 不會改變離台後的分離、開傘或備援行為（主機測試逐拍比對）。
+- 發射台上斷線去彈跳後斷開除發 NO-GO 通知（持續滿 1.00 s）外，也會觸發上節的**未離台退回做法**（去彈跳後 1.5 s 開傘）；19 ms 以內抖動不觸發開傘也不發 NO-GO。
+- 非有限值（NaN／Inf）不算離台證據：上級離台閂鎖多一個「合量必須是有限值」的條件，避免 Inf 被當成推力而閂鎖離台、凍結自檢。其他離台條件不變；下級離架觸發不動。
+- 參數依據：
+  - `a_us_mpu_pad_tol_mps2`＝5.0 m/s²：沿用既有 `a_liftoff_mps2`（5.0）。靜置時偏離 1 g 不到離台門檻的都算合理；靜置讀到 0 或接近 0 會被判不合理。
+  - 四個時間窗都是 1.00 s（1000 ms）：大於 `UsMpu6050` 開機自測所需時間（`selftestSamples` 預設 10 筆，100 Hz），也大於外殼 50 ms 的過期判定與 20 ms 去彈跳，避免開機或瞬間擾動誤報。
+- **已知限制（UsMpu6050 既有行為）**：`UsMpu6050` 在讀值連續 `stuckN`（預設 50）筆完全相同時會進 `FAULT_STUCK`，之後不再送有效樣本。SIL 預設的靜置讀值完全不變，所以約 0.5 s 後會 FAULT、樣本停送，再過 50 ms 外殼標為過期，持續滿 1.00 s 後會報 MPU NO-GO。實機靜置時若讀值也完全不變，同樣會發生。本次沒有改 `UsMpu6050`，需要環境感測組確認靜置 stuck 判定是否適用。
+- **發射許可在哪裡**：實際的發射互鎖在發射架控制器（PadMcu，無線組）。發射架看的是下級 DsMcu 經臍帶送的 `RocketStatus.ready`；UsMcu 沒有臍帶，也沒有接到發射架的線，**上級自己無法擋下發射**。目前 NO-GO 只透過上述 F´ 事件送到地面站（沿用既有事件通道，沒有新增遙測頻道）。Edward 決定由另一支點火聯鎖 PR 串接這條路：上級 `UsMpuNoGo`／`UsBreakwireNoGo` 經兩級之間的斷線送到 DsMcu，DsMcu 撤掉臍帶 `RocketStatus.ready`，PadMcu 就不點火。在該 PR 合併前要禁止發射，需要地面站或發射架配合：看到 `UsMpuNoGo`／`UsBreakwireNoGo` 就不發射，直到收到對應的 `UsMpuGo`／`UsBreakwireGo`。本次沒有修改 PadMcu 或無線組程式。
 
 ## 問題表（給硬體）
 
 | 編號 | 問題 | 軟體現況 | 硬體要做的 |
 |---|---|---|---|
-| P-1 | 上下級不通訊，上級分不出「墊上被碰開（假分）」和「真的分離」 | 上級看到開關斷就當分離，1.5 s 後開傘 → **墊上碰開會在墊上開上級傘** | 擇一：上級分離開關加機械保險（離軌才解除）；或上級加 IMU（UsMpu6050）讓軟體加「已離台」條件 |
-| P-2 | 上級開傘計時起點 | 從「上級開關斷」起算（SSS 從下級下令起算），晚一個舵機放開的時間 | 量舵機放開到開關斷的時間；太長就調 `t_chute_us_s` |
+| P-1 | 上下級不通訊，上級分不出「墊上被碰開（假分）」和「真的分離」 | **採退回做法取捨（Edward 授權）**：為避免 MPU 架上故障／`FAULT_STUCK`／飛行中重開機導致傘打不開，未閂鎖離台時斷線去彈跳（20 ms）後直接進 1.5 s 讀秒開傘（發射台誤扯可能開傘）；已閂鎖離台後才啟用 `T_lock`／`T_Lock1`／`T_Lock2` | UsMcu GPIO21 斷線環路（外部 10 kΩ 上拉到 3.3 V、接 GND）；`BreakwireDriver`（`0x1480`）已接至 `flightMode.discreteIn` |
+| P-2 | 上級開傘計時起點 | 從上級確認分離的時刻起算（斷線去彈跳並符合時間規則；退回做法為去彈跳完成時）（SSS 從下級下令起算），晚一個舵機放開的時間 | 量舵機放開到開關斷的時間；太長就調 `t_chute_us_s` |
 | P-3 | 分離開關、著地接觸的電氣定義 | 輸入是 `DiscreteSample.sepSwitchOpen`／`groundContact`（true＝斷開／著地） | 驅動要照這個定義輸出；`hdr.valid=false` 時軟體保留上一筆 |
 
 > 定案硬體不新增分離偵測開關，上表 P-1～P-3 保留為既有問題與軟體輸入定義的紀錄；其中加裝分離相關機構的建議不是現行硬體方案。分離偵測邏輯與先前算好的參數都不變。
@@ -129,11 +195,15 @@ SSS 的四條件（seated、點火迴路、READY、地面鏈路）在 repo 由**
 SSS 用密碼；repo 用「通過 UplinkAuth（HMAC＋白名單）的 ABORT」＝`FmGroundCmd.abortValid`。外殼目前沒有來源（白名單也還沒有 ABORT opcode），**PIL 時接**。
 墊上（離台前）的中止走發射架，不走這裡（SSS 同：只在飛行中受理）。
 
-### FM-18：上級沒有級間鏈路
-SSS 的上級從級間鏈路收「下級已下令分離」、下令時刻、禁上級傘。repo 上下級不通訊，這三個都沒有：
-- 分離證據＝上級自己的分離開關斷
-- 開傘計時起點＝開關斷的那一刻（P-2）
-- 禁上級傘：上級收不到下級的 SEP_FAIL／ABORT，也分不出假分（P-1）
+### FM-18／FM-18b：上級沒有級間鏈路（改用斷線＋時間分門＋MPU6050 確認）
+SSS 的上級從級間鏈路收「下級已下令分離」、下令時刻、禁上級傘。repo 上下級不通訊，改由上級自決：
+- 分離證據＝UsMcu GPIO21 斷線（去彈跳 20 ms）搭配 `T_lock`／`T_Lock1`／`T_Lock2` 與 MPU6050（`mpuIn`）±150 ms 尖峰確認
+- 開傘計時起點＝確認分離的那一刻（`T_lock`～`T_Lock1` 雙重確認，或 `T_Lock1` 後單獨斷線），或退回做法下斷線去彈跳完成的那一刻；已閂鎖離台且達 `T_Lock2`（12.5 s）則直接開傘（已 Abort 禁傘除外）
+- 發射台上誤扯斷線**不一定**被忽略，**P-1 尚未完全解決**：
+  - 在發射台上一律忽略的只有短暫斷開：HIGH 未滿 `t_us_bw_debounce_s`（20 ms／20 拍）就恢復連著。
+  - 尚未閂鎖離台（`t_liftoff_s < 0`），或開機時斷線已斷（`us_bw_broken_at_boot`）：斷線連續 HIGH 滿 20 ms／20 拍，即走退回做法，直接進 `US_COAST` 開始 `t_chute_us_s`（1.5 s）讀秒；之後即使重新接回也不會取消讀秒，讀秒結束且條件允許時會開傘。因此發射台上誤扯可能開傘。
+  - 斷線完成去彈跳時已閂鎖離台（含同一拍閂鎖），且開機時斷線連著：離台後未滿 `T_lock` 時，當時斷開不採信（不進讀秒、不標可疑）。若在 `T_Lock1` 前恢復連著且之後沒有再次形成有效斷開，不會因這次斷開開始讀秒（`T_Lock2` 備援仍有效）；若到 `T_Lock1` 仍是斷的，就在 `T_Lock1` 開始 `t_chute_us_s` 讀秒。
+  - 已閂鎖離台後若收到本級已驗證 Abort（不受 `T_lock` 限制）仍進 `US_CHUTE_INHIBIT`
 
 ## FM-P 參數（`FlightModeCore.hpp` `FmParams`）
 
@@ -152,7 +222,18 @@ SSS 的上級從級間鏈路收「下級已下令分離」、下令時刻、禁�
 | `t_sep_backup_s` | **3.0** | FM-12（Issue #73） |
 | `t_sep_fail_s` | 5.0 | FM-13、17 |
 | `t_chute_ds_s` | 1.1 | FM-14（Issue #73） |
-| `t_chute_us_s` | **1.5** | FM-18（Issue #79；從上級看到分離開關斷開起算；原 3.2 s） |
+| `t_chute_us_s` | **1.5** | FM-18（Issue #79；上級確認分離後讀秒；原 3.2 s） |
+| `t_us_sep_lock_s` | **1.20** | FM-18b `T_lock`（`t_burnout_min_s + t_sep_inhibit_s`，1200 ms） |
+| `t_us_sep_lock1_s` | **3.40** | FM-18b `T_Lock1`（`t_burnout_min_s + t_sep_backup_s`，3400 ms） |
+| `t_us_backup_s` | **12.5** | FM-18b `T_Lock2`／`T_us_backup`（`t_burnout_max_s + t_sep_backup_s + t_chute_us_s`，12500 ms） |
+| `a_us_sep_spike_mps2` | **15.0** | FM-18b MPU6050 分離加速度尖峰門檻（三軸合量） |
+| `t_us_sep_window_s` | **0.150** | FM-18b MPU6050 ±Δt 比對窗（150 ms／150 拍） |
+| `t_us_bw_debounce_s` | **0.020** | FM-18b 斷線軟體去彈跳窗（20 ms／20 拍） |
+| `a_us_mpu_pad_tol_mps2` | **5.0** | FM-18c 發射台 MPU 靜置合理範圍（沿用 `a_liftoff_mps2`） |
+| `t_us_mpu_pad_fault_s` | **1.00** | FM-18c MPU 不健康連續滿 → NO-GO（1000 ms） |
+| `t_us_mpu_pad_recover_s` | **1.00** | FM-18c MPU NO-GO 後健康連續滿 → 解除（1000 ms） |
+| `t_us_bw_pad_fault_s` | **1.00** | FM-18c 發射台斷線斷開連續滿 → NO-GO（1000 ms） |
+| `t_us_bw_pad_recover_s` | **1.00** | FM-18c 斷線 NO-GO 後連著連續滿 → 解除（1000 ms） |
 | `t_land_max_s` | 50.0 | FM-15 |
 | `tilt_abort_rad` | 30° | FM-06 |
 | `rate_abort_rads` | 100°/s | FM-06 |
@@ -176,7 +257,8 @@ SSS 的上級從級間鏈路收「下級已下令分離」、下令時刻、禁�
 | `imu_fresh` | `StateOut.imuValid` | ✅ |
 | `accel_high` | `accel_u_mps2 > a_high_mps2`，core 裡算 | ✅ |
 | `seated`／`loop_ok`／`ready`／`ground_link` | 架安檢 `padStatusIn`（`padState`、`flags`、`countdown_s`、`linkOk`） | ✅ 埠已加；拓樸待 UmbilicalLink 外殼 |
-| `sep_switch_open`／`contact_*` | `discreteIn` → `DiscreteSample` | 埠已接；驅動元件尚無（SIL／SSS 用模擬值） |
+| `sep_switch_open`／`contact_*` | `discreteIn` → `DiscreteSample` | US 斷線已接 `Mcu.BreakwireDriver`（`0x1480`，讀 FPP 參數 `usBreakwireGpio=21`；ESP32 讀 GPIO21、SIL 用 `SimBreakwireHal`）；DS 分離開關與著地接觸驅動尚無 |
+| `mpu_valid`／`mpu_accel_mag_mps2` | `mpuIn` ← `usMpu6050.mpuOut[1]`（`Mpu6050Sample`） | ✅ 已接 UsMcu 拓樸（超過 50 ms 無新樣本標無效） |
 | `sep_ok` | — | false |
 | 地面指令 | UplinkAuth（PIL） | 全 false |
 
@@ -187,12 +269,15 @@ SSS 的上級從級間鏈路收「下級已下令分離」、下令時刻、禁�
 - 舵權 `FmOutputs.authority`（SSS `_authority`）：core 已算，Controller 目前用模式自己判斷，還沒接
 
 ## 測試
-`./run_host_tests.sh` → `test/FlightModeCoreTest.cpp`，27 組（SSS `test_flight_mode.py` 的 CP-* 移植＋repo 差異＋FM-20；開關、著地用模擬值），再檢查 `LogicIncomplete` 不列 FM-20：
+`./run_host_tests.sh` → `test/FlightModeCoreTest.cpp`，44 組（SSS `test_flight_mode.py` 的 CP-* 移植＋repo 差異＋FM-18b 上級斷線逐拍驗證＋FM-18c 發射台自檢＋FM-20；開關、著地用模擬值），再檢查 `LogicIncomplete` 不列 FM-20：
 
 CP-INTERLOCK、CP-HANGFIRE（計時／架回報）、CP-FINAL-COUNT（倒數最後一幀＋臍帶拔脫）、
 CP-PARAM-DEFAULTS、CP-NOMINAL（ARMED → 3 s 分離 → 1.1 s 開傘 → 落地）、CP-INHIBIT-SEP、CP-BACKUP-SEP、CP-NO-EARLY-SEP、
 CP-ABORT-D12、CP-ABORT-TIPOFF、CP-WATCHDOG、CP-CMD-WHITELIST、CP-PAD-ABORT、CP-ILLEGAL-TRANS、CP-CHUTE-DS、
 CP-IMU-STALE、CP-PAD-SAFE、CP-SEP-FAIL、CP-FALSE-SEP、CP-ABORT-FOLLOW、CP-LAND-MAX、CP-US（逐拍檢查：t_chute_us_s 門檻前一拍不開傘、門檻當拍開傘）、
+CP-US-PAD-PULL-FALLBACK、CP-US-BEFORE-LOCK、CP-US-ABORT-LOCK、CP-US-DUAL-CONFIRM、CP-US-SUSPECT-LOCK1、CP-US-AFTER-LOCK1、CP-US-DEBOUNCE、CP-US-FAILSAFE、
+CP-US-PAD-MPU（發射台 MPU 自檢）、CP-US-PAD-BW（發射台斷線自檢）、CP-US-PAD-NOGO-FLIGHT（NO-GO 不改離台後邏輯）、
+CP-US-FALLBACK-MPU-DEAD、CP-US-FALLBACK-MPU-STUCK、CP-US-FALLBACK-REBOOT-BROKEN、CP-US-FALLBACK-REBOOT-INTACT、CP-US-SPIKE-NONFINITE、CP-US-BW-HAL、
 CP-RESTART-POWERON、CP-RESTART-REASONS、CP-RESTART-PRESERVE（FmState 原樣）、CP-RESTART-CENTER、CP-RESTART-NORMAL（反覆恢復後整段飛行與沒恢復逐拍一致）、CP-LOGIC-INCOMPLETE。
 管線端另有 `ST-EST-FM20-FLUSH`、`ST-CTL-FM20-CENTER`、`ST-ACT-FM20-FLUSH`（各元件 README 的測試）。
 

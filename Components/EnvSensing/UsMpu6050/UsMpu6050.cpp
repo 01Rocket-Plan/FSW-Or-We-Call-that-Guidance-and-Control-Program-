@@ -51,11 +51,15 @@ bool UsMpu6050::busRead(void* ctx, uint8_t addr, uint8_t reg, uint8_t* data, uin
 }
 
 void UsMpu6050::emitSample(const MpuSampleOut& s) {
-  if (!this->isConnected_mpuOut_OutputPort(0)) return;
   RocketTypes::SampleHeader hdr(s.t_s, s.seq, s.valid);
   RocketTypes::Mpu6050Sample::Type_of_accel_sensor_mps2 acc = {s.accel_sensor_mps2[0], s.accel_sensor_mps2[1], s.accel_sensor_mps2[2]};
   RocketTypes::Mpu6050Sample::Type_of_gyro_sensor_rads gyro = {s.gyro_sensor_rads[0], s.gyro_sensor_rads[1], s.gyro_sensor_rads[2]};
-  this->mpuOut_out(0, RocketTypes::Mpu6050Sample(hdr, acc, gyro, s.accelSat, s.gyroSat));
+  const RocketTypes::Mpu6050Sample sample(hdr, acc, gyro, s.accelSat, s.gyroSat);
+  for (FwIndexType i = 0; i < this->getNum_mpuOut_OutputPorts(); ++i) {
+    if (this->isConnected_mpuOut_OutputPort(i)) {
+      this->mpuOut_out(i, sample);
+    }
+  }
 }
 
 void UsMpu6050::schedIn_handler(FwIndexType, U32) {

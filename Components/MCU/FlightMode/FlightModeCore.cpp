@@ -11,6 +11,9 @@
 // ======================================================================
 #include "Components/MCU/FlightMode/FlightModeCore.hpp"
 
+#include <cmath>
+#include <cstdlib>
+
 namespace Mcu {
 
 namespace {
@@ -65,6 +68,9 @@ bool padInLaunchFlow(uint8_t st) {
   return st == FmPad::ARMED || st == FmPad::COUNTDOWN || st == FmPad::IGNITION ||
          st == FmPad::RELEASED || st == FmPad::LIFTED_OFF;
 }
+
+//! 將秒轉成整數毫秒（1 拍＝1 ms），避免 IEEE 754 浮點表示誤差影響逐拍邊界判定。
+int64_t toMs(double s) { return static_cast<int64_t>(std::llround(s * 1000.0)); }
 
 //! 架回報點火後失敗（沒推力／夾住中止／沒離台）。
 bool padFailed(uint8_t st) {
@@ -405,7 +411,7 @@ void FlightModeCore::enterSepFail(FmOutputs& out) {
 // SSS _advance_us（FM-18 用）
 void FlightModeCore::advanceUs(const FmInputs& in, double t, FmOutputs& out) {
   if (m_s.us == FmMode::US_COAST) {
-    if (m_s.t_sep_cmd_s >= 0 && t - m_s.t_sep_cmd_s >= m_p.t_chute_us_s && !accelHigh(in) &&
+    if (m_s.t_sep_cmd_s >= 0 && toMs(t - m_s.t_sep_cmd_s) >= toMs(m_p.t_chute_us_s) && !accelHigh(in) &&
         !m_s.us_chute_inhibit && !m_s.chute_us_fired) {
       m_s.chute_us_fired = true;
       m_s.pulse_chute_us = true;
@@ -414,39 +420,229 @@ void FlightModeCore::advanceUs(const FmInputs& in, double t, FmOutputs& out) {
     }
     if (in.contact_us) setUs(FmMode::US_LANDED, out);
   } else if (m_s.us == FmMode::US_CHUTE) {
-    if (in.contact_us || (m_s.t_liftoff_s >= 0 && t - m_s.t_liftoff_s >= m_p.t_land_max_s)) {
+    if (in.contact_us || (m_s.t_liftoff_s >= 0 && toMs(t - m_s.t_liftoff_s) >= toMs(m_p.t_land_max_s))) {
       setUs(FmMode::US_LANDED, out);
     }
   }
 }
 
-// [FM-18] 上級部署（SSS _tick_us L478–518）。
-// repo 差異：上下級沒有通訊（Edward 2026-11-14）。SSS 從級間鏈路收的 sep_cmd／t_sep_cmd／us_inhibit 都沒有，
-// 上級唯一的分離證據是自己的分離開關：開關斷 → 當作已分離，開傘計時從「開關斷」起算（SSS 從下級下令起算，
-// 差一個舵機放開的時間）。
-// ⚠️ 問題表 P-1：沒有鏈路，上級分不出「墊上被碰開（假分）」和「真的分離」，墊上碰開會在 1.5 s 後開上級傘。
-//    硬體要解（例如分離開關要有機械保險到離軌才解除，或上級加 IMU 自己確認離台），見 README。
+// [FM-18／FM-18b] 上級部署：斷線偵測（UsMcu GPIO21，外部 10 kΩ 上拉，連著 LOW／斷開 HIGH）＋時間分門＋MPU6050 雙重確認。
+// Edward 2026-12-31 授權規則（T_lock < T_Lock1 < T_Lock2，皆從離台起算）：
+//   - 退回做法（寧可早開、不能不開）：若尚未閂鎖離台（MPU 架上壞／FAULT_STUCK／飛行中重開機），
+//     或開機時斷線已經是斷的（去彈跳完成前從未見過連著），退回舊做法：去彈跳後斷開就直接進 US_COAST 讀秒 t_chute_us_s。
+//     （取捨：發射台上未離台時誤扯斷線也會在去彈跳＋1.5 s 後開傘。）
+//   - 已閂鎖離台且開機時斷線連著：
+//     * 0 ～ T_lock：斷線一律不採信；Abort 例外（離台後隨時可中止）。
+//     * T_lock ～ T_Lock1：去彈跳後斷線 ＋ MPU6050 ±Δt 內有限加速度尖峰 → 進 US_COAST 開始 t_chute_us_s 讀秒；
+//       僅有斷線未獲 MPU 確認 → 標為可疑（us_sep_suspect），先不讀秒。
+//     * 達 T_Lock1 後：電位判斷——只要去彈跳後斷線是斷的（包含 T_lock 前就斷且一路斷著者，以及先前標為可疑者）
+//       → 立即進 US_COAST 開始 t_chute_us_s 讀秒，不再等 MPU。
+//     * 達 T_Lock2（T_us_backup）：不論斷線與 MPU 讀值，立刻開傘（除非已禁傘或已開傘）。
 void FlightModeCore::tickUs(const FmInputs& in, const FmGroundCmd& cmd, FmOutputs& out) {
+  constexpr float kGravityMps2 = 9.80665f;
   const double t = in.t_s;
   m_s.pulse_sep = false;
   m_s.pulse_chute_ds = false;
   m_s.pulse_chute_us = false;
   if (cmd.gimbal_us) addEvent(out, FmEvent::GIMBAL_US);
+
+  // 0) [FM-18c] 發射台上 MPU6050 自檢（Edward 2026-12-31 決定）：只在尚未離台時判定，離台後凍結、不參與任何飛行判斷。
+  //    健康＝樣本有效且未過期 ∧ 合量有限 ∧ | |a| − g | ≤ a_us_mpu_pad_tol_mps2。
+  //    不健康連續滿 t_us_mpu_pad_fault_s → NO-GO（UsMpuNoGo）；NO-GO 後健康連續滿 t_us_mpu_pad_recover_s → 解除（UsMpuGo）。
+  if (m_s.t_liftoff_s < 0.0) {
+    const float mag = in.mpu_accel_mag_mps2;
+    const bool healthy = in.mpu_valid && std::isfinite(mag) &&
+                         std::fabs(mag - kGravityMps2) <= m_p.a_us_mpu_pad_tol_mps2;
+    if (healthy) {
+      m_s.us_mpu_bad_ticks = 0;
+      if (m_s.us_mpu_nogo) {
+        if (m_s.us_mpu_good_ticks < 0xFFFFFFFFu) ++m_s.us_mpu_good_ticks;
+        if (static_cast<int64_t>(m_s.us_mpu_good_ticks) >= toMs(m_p.t_us_mpu_pad_recover_s)) {
+          m_s.us_mpu_nogo = false;
+          m_s.us_mpu_good_ticks = 0;
+          addEvent(out, FmEvent::US_MPU_GO);
+        }
+      }
+    } else {
+      m_s.us_mpu_good_ticks = 0;
+      if (!m_s.us_mpu_nogo) {
+        if (m_s.us_mpu_bad_ticks < 0xFFFFFFFFu) ++m_s.us_mpu_bad_ticks;
+        if (static_cast<int64_t>(m_s.us_mpu_bad_ticks) >= toMs(m_p.t_us_mpu_pad_fault_s)) {
+          m_s.us_mpu_nogo = true;
+          m_s.us_mpu_bad_ticks = 0;
+          addEvent(out, FmEvent::US_MPU_NOGO);
+        }
+      }
+    }
+  }
+
+  // 1) 上級離台時刻閂鎖：UsMcu 無臍帶、無級間鏈路，以 MPU6050 三軸合量淨加速度 > a_liftoff_mps2 持續 n_accel_s 確認離台
+  //    （沿用既有離台門檻參數，不動下級離架邏輯）
+  if (m_s.t_liftoff_s < 0.0) {
+    const int64_t needLoMs = toMs(m_p.n_accel_s);
+    const float aNet = in.mpu_valid ? (in.mpu_accel_mag_mps2 - kGravityMps2) : 0.0f;
+    // [FM-18c] 非有限值不算離台證據（NaN／Inf 不得閂鎖離台，否則發射台自檢會被凍結）
+    if (in.mpu_valid && std::isfinite(in.mpu_accel_mag_mps2) && aNet > m_p.a_liftoff_mps2) {
+      m_s.t_hi_s += m_p.dt_s;
+      if (toMs(m_s.t_hi_s) >= needLoMs) {
+        m_s.t_liftoff_s = t;
+        m_s.t_hi_s = 0.0f;
+      }
+    } else {
+      m_s.t_hi_s = 0.0f;
+    }
+  }
+
+  const bool liftedOff = (m_s.t_liftoff_s >= 0.0);
+  const int64_t dtLoMs = liftedOff ? toMs(t - m_s.t_liftoff_s) : -1;
+  const int64_t lockMs = toMs(m_p.t_us_sep_lock_s);
+  const int64_t lock1Ms = toMs(m_p.t_us_sep_lock1_s);
+  const int64_t lock2Ms = toMs(m_p.t_us_backup_s);
+  const int64_t winMs = toMs(m_p.t_us_sep_window_s);
+
+  // 2) 離台後 Abort（不受 T_lock 限制）
+  if (liftedOff && cmd.abortValid) {
+    if (!m_s.abort_done) {
+      m_s.abort_done = true;
+      m_s.us_chute_inhibit = true;
+      m_s.us_sep_suspect = false;
+      if (m_s.us == FmMode::US_WAIT || m_s.us == FmMode::US_COAST) {
+        setUs(FmMode::US_CHUTE_INHIBIT, out);
+      }
+    } else {
+      addEvent(out, FmEvent::REJECT_ABORT);
+    }
+  }
+
+  // 3) 斷線軟體去彈跳（連續 HIGH 滿 t_us_bw_debounce_s 才算斷開，避免震動瞬斷誤判）
+  const uint32_t needBwTicks = (m_p.t_us_bw_debounce_s > 0.0f && m_p.dt_s > 0.0f)
+                                   ? static_cast<uint32_t>(std::lround(m_p.t_us_bw_debounce_s / m_p.dt_s))
+                                   : 1u;
+  if (in.sep_switch_open) {
+    if (m_s.us_bw_open_ticks < needBwTicks) ++m_s.us_bw_open_ticks;
+  } else {
+    m_s.us_bw_open_ticks = 0;
+    m_s.us_bw_seen_intact = true;
+  }
+  const bool bwOpen = (m_s.us_bw_open_ticks >= needBwTicks);
+  const bool bwJustBroke = bwOpen && !m_s.us_bw_debounced;
+  m_s.us_bw_debounced = bwOpen;
+  if (bwOpen && !m_s.us_bw_seen_intact) {
+    m_s.us_bw_broken_at_boot = true;
+  }
+  if (!bwOpen) {
+    m_s.us_bw_broken_after_lock = false;
+    m_s.us_sep_suspect = false;
+  } else if (bwJustBroke && liftedOff && dtLoMs >= lockMs) {
+    m_s.us_bw_broken_after_lock = true;
+    m_s.t_us_bw_break_s = t;
+  }
+
+  // 3b) [FM-18c] 發射台上斷線自檢（Edward 2026-12-31 追加）：發射台上斷線應為連著（去彈跳後 LOW）。
+  //     去彈跳後斷開連續滿 t_us_bw_pad_fault_s → NO-GO（UsBreakwireNoGo）；
+  //     NO-GO 後去彈跳後連著連續滿 t_us_bw_pad_recover_s → 解除（UsBreakwireGo）。
+  //     只在尚未離台時判定（事件通知地面站，無法自行擋下發射）。
+  if (!liftedOff) {
+    if (bwOpen) {
+      m_s.us_bw_pad_good_ticks = 0;
+      if (!m_s.us_bw_nogo) {
+        if (m_s.us_bw_pad_bad_ticks < 0xFFFFFFFFu) ++m_s.us_bw_pad_bad_ticks;
+        if (static_cast<int64_t>(m_s.us_bw_pad_bad_ticks) >= toMs(m_p.t_us_bw_pad_fault_s)) {
+          m_s.us_bw_nogo = true;
+          m_s.us_bw_pad_bad_ticks = 0;
+          addEvent(out, FmEvent::US_BW_NOGO);
+        }
+      }
+    } else {
+      m_s.us_bw_pad_bad_ticks = 0;
+      if (m_s.us_bw_nogo) {
+        if (m_s.us_bw_pad_good_ticks < 0xFFFFFFFFu) ++m_s.us_bw_pad_good_ticks;
+        if (static_cast<int64_t>(m_s.us_bw_pad_good_ticks) >= toMs(m_p.t_us_bw_pad_recover_s)) {
+          m_s.us_bw_nogo = false;
+          m_s.us_bw_pad_good_ticks = 0;
+          addEvent(out, FmEvent::US_BW_GO);
+        }
+      }
+    }
+  }
+
+  // 4) MPU6050 分離加速度尖峰紀錄（只在 T_lock - Δt 之後記，且排除 NaN／Inf，避免早期推力段或異常值誤確認）
+  if (liftedOff && dtLoMs >= (lockMs - winMs) && in.mpu_valid &&
+      std::isfinite(in.mpu_accel_mag_mps2) &&
+      in.mpu_accel_mag_mps2 >= m_p.a_us_sep_spike_mps2) {
+    m_s.t_us_mpu_spike_s = t;
+  }
+
+  // 5) 狀態推進
   if (m_s.us == FmMode::US_WAIT) {
     if (m_s.us_chute_inhibit) {
+      m_s.us_sep_suspect = false;
       setUs(FmMode::US_CHUTE_INHIBIT, out);
-    } else if (in.sep_switch_open) {
-      m_s.sep_fired = true;
-      m_s.t_sep_cmd_s = t;
-      setUs(FmMode::US_COAST, out);
+    } else if (!liftedOff || m_s.us_bw_broken_at_boot) {
+      // 退回做法（Edward 授權）：未閂鎖離台（MPU 故障／FAULT_STUCK／飛行中重開機）或開機時斷線即已斷 →
+      // 去彈跳後斷開即直接進 US_COAST 讀秒 t_chute_us_s（寧可早開、不能不開）。
+      if (bwOpen) {
+        m_s.us_sep_suspect = false;
+        m_s.sep_fired = true;
+        m_s.t_sep_cmd_s = t;
+        setUs(FmMode::US_COAST, out);
+      }
+    } else {
+      if (dtLoMs >= lock2Ms && !m_s.chute_us_fired) {
+        // T_Lock2（T_us_backup）：時間到不論斷線與 MPU 一律立刻開傘
+        m_s.us_sep_suspect = false;
+        m_s.chute_us_fired = true;
+        m_s.pulse_chute_us = true;
+        setUs(FmMode::US_CHUTE, out);
+        addEvent(out, FmEvent::US_BACKUP_CHUTE);
+        addEvent(out, FmEvent::CMD_CHUTE_US);
+      } else if (dtLoMs >= lock1Ms) {
+        // 達 T_Lock1 後（電位判斷）：只要去彈跳後斷線是斷的（含 T_lock 前就斷且一路斷著者）即進 US_COAST 讀秒
+        if (bwOpen) {
+          m_s.us_sep_suspect = false;
+          m_s.sep_fired = true;
+          m_s.t_sep_cmd_s = t;
+          setUs(FmMode::US_COAST, out);
+        }
+      } else if (dtLoMs >= lockMs) {
+        // T_lock ～ T_Lock1 之間：斷線＋MPU ±Δt 尖峰雙重確認
+        if (m_s.us_bw_broken_after_lock) {
+          const bool mpuConfirmed =
+              (m_s.t_us_mpu_spike_s >= 0.0) &&
+              (std::llabs(toMs(m_s.t_us_bw_break_s - m_s.t_us_mpu_spike_s)) <= winMs);
+          if (mpuConfirmed) {
+            m_s.us_sep_suspect = false;
+            m_s.sep_fired = true;
+            m_s.t_sep_cmd_s = t;
+            setUs(FmMode::US_COAST, out);
+          } else if (!m_s.us_sep_suspect) {
+            m_s.us_sep_suspect = true;
+            addEvent(out, FmEvent::US_SEP_SUSPECT);
+          }
+        }
+      }
     }
   } else if (m_s.us == FmMode::US_COAST || m_s.us == FmMode::US_CHUTE) {
-    advanceUs(in, t, out);
+    if (m_s.us == FmMode::US_COAST && liftedOff && dtLoMs >= lock2Ms &&
+        !m_s.us_chute_inhibit && !m_s.chute_us_fired) {
+      m_s.chute_us_fired = true;
+      m_s.pulse_chute_us = true;
+      setUs(FmMode::US_CHUTE, out);
+      addEvent(out, FmEvent::US_BACKUP_CHUTE);
+      addEvent(out, FmEvent::CMD_CHUTE_US);
+    } else {
+      advanceUs(in, t, out);
+    }
   }
+
   out.mode = m_s.us;
   out.authority = FmAuthority::CENTER;  // 上級沒有舵；[FM-20] 回中本來就成立
   m_centerHold = false;
   out.chuteUs = m_s.pulse_chute_us;
+  out.usSepSuspect = m_s.us_sep_suspect;
+  out.usMpuNoGo = m_s.us_mpu_nogo;
+  out.usBreakwireNoGo = m_s.us_bw_nogo;
+  out.usLaunchNoGo = m_s.us_mpu_nogo || m_s.us_bw_nogo;
 }
 
 // SSS _authority（L528–542）

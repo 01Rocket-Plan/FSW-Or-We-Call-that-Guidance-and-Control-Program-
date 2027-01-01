@@ -25,6 +25,7 @@ module UsMcu {
     instance comDriver
 
     instance platform
+    instance usBreakwire
     instance flightMode
     instance usMpu6050
     instance usDht22
@@ -73,9 +74,10 @@ module UsMcu {
       timer.CycleOut -> rateGroupDriver.CycleIn
 
       rateGroupDriver.CycleOut[Ports_RateGroups.rg1kHz] -> rg1kHz.CycleIn
-      rg1kHz.RateGroupMemberOut[0] -> flightMode.schedIn
-      rg1kHz.RateGroupMemberOut[1] -> chuteServoDriverSim.schedIn
-      rg1kHz.RateGroupMemberOut[2] -> platform.schedIn
+      rg1kHz.RateGroupMemberOut[0] -> usBreakwire.schedIn
+      rg1kHz.RateGroupMemberOut[1] -> flightMode.schedIn
+      rg1kHz.RateGroupMemberOut[2] -> chuteServoDriverSim.schedIn
+      rg1kHz.RateGroupMemberOut[3] -> platform.schedIn
 
       rateGroupDriver.CycleOut[Ports_RateGroups.rg100Hz] -> rg100Hz.CycleIn
       rg100Hz.RateGroupMemberOut[0] -> usMpu6050.schedIn
@@ -99,6 +101,7 @@ module UsMcu {
 
     connections UsChain {
       # US 不分離：sepCmdOut、sepCommandedOut 不接
+      usBreakwire.discreteOut -> flightMode.discreteIn
       flightMode.phaseGetOut -> nvFlags.phaseGet
       flightMode.phaseSetOut -> nvFlags.phaseSet
 
@@ -113,7 +116,8 @@ module UsMcu {
     }
 
     connections UsRecord {
-      usMpu6050.mpuOut -> sdLogger.mpu6050In
+      usMpu6050.mpuOut[0] -> sdLogger.mpu6050In
+      usMpu6050.mpuOut[1] -> flightMode.mpuIn
       usDht22.humTempOut -> sdLogger.humTempIn
     }
 

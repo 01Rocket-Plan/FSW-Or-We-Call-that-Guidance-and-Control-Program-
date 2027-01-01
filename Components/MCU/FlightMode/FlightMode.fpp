@@ -24,8 +24,11 @@ module Mcu {
     @ → estimator、controller、umbilicalLink、sdLogger、tlmSend、（備用）
     output port modeOut: [6] RocketTypes.ModePort
 
-    @ [FM-IN-2／3] 箭上離散訊號 → 分離面開關、本級著地（#43 DiscreteData）
+    @ [FM-IN-2／3] 箭上離散訊號 → 分離面斷線／開關、本級著地（#43 DiscreteData）
     guarded input port discreteIn: RocketTypes.DiscreteData
+
+    @ [FM-18b] 上級 MPU6050 樣本 ← usMpu6050.mpuOut（US 部署分離尖峰確認與離台偵測）
+    guarded input port mpuIn: RocketTypes.Mpu6050Data
 
     @ [FM-03] 發射架安檢結論（架 → 箭，臍帶）← umbilicalLink.padStatusOut（DS 部署）
     guarded input port padStatusIn: Components.PadToRocketPort
@@ -64,6 +67,18 @@ module Mcu {
     event SepCommanded(mask: U8) severity activity high format "FlightMode 下令分離 mask=0x{x}"
     event ChuteDsCommanded() severity activity high format "FlightMode 下令下級開傘"
     event ChuteUsCommanded() severity activity high format "FlightMode 下令上級開傘"
+    event UsSepSuspect() severity warning high format "FlightMode 上級斷線可疑（MPU 未確認，待 T_Lock1）"
+    event UsBackupChuteCommanded() severity warning high format "FlightMode 上級備援計時器 T_Lock2 到期，立刻開傘"
+
+    @ [FM-18c] 發射台上 MPU6050 自檢不通過（缺資料／過期／非有限／靜置不合理）→ 上級 NO-GO
+    event UsMpuNoGo() severity warning high format "上級 MPU 異常，禁止發射"
+    @ [FM-18c] NO-GO 後 MPU6050 健康持續滿恢復窗 → 解除 NO-GO
+    event UsMpuGo() severity activity high format "上級 MPU 恢復正常，解除禁止發射"
+
+    @ [FM-18c] 發射台上斷線去彈跳後為斷開並持續 → 上級 NO-GO
+    event UsBreakwireNoGo() severity warning high format "上級斷線未接好，禁止發射"
+    @ [FM-18c] 斷線 NO-GO 後去彈跳後連著持續滿恢復窗 → 解除 NO-GO
+    event UsBreakwireGo() severity activity high format "上級斷線恢復接好，解除禁止發射"
     event LogicIncomplete() severity warning high format "FlightMode 中止指令來源 PIL 接（FM-04）"
 
     @ [FM-20] 看門狗／例外重開 → 已走重啟恢復（舵機回中 → 清掉過期佇列／視窗 → 積分歸零 → 用新值重算；飛行狀態不動）
@@ -76,6 +91,10 @@ module Mcu {
 
     @ 部署角色：DsMcu 設 DS、UsMcu 設 US
     param role: FmRoleId default FmRoleId.DS
+
+    @ [FM-18b] 上級分離斷線偵測腳位（UsMcu GPIO21，外部 10 kΩ 上拉到 3.3 V、環路接 GND：連著 LOW／斷開 HIGH）。
+    @ Esp32S3Pins.hpp（PR #100）合併後改引用平台腳位表。
+    param usBreakwireGpio: U8 default 21
 
     # [FM-P] 門檻在 FlightModeCore.hpp FmParams（SSS FlightParams 數字）。要 HIL 現場改再開成 F´ param。
   }

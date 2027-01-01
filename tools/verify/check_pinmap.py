@@ -42,6 +42,7 @@ FUNCTIONS = [
     (r"^SD +.*MISO", "kSdMiso"),
     (r"^SD +.*CS$", "kSdCs"),
     (r"^上級開傘", "kUsChute"),
+    (r"^上級分離斷線偵測", "kUsBreakwire"),
     (r"^DHT22", "kDht22"),
 ]
 PIN_NAMES = [name for _, name in FUNCTIONS]

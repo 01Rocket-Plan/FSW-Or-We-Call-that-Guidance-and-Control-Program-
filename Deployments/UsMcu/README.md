@@ -5,7 +5,7 @@ US 飛控 MCU（獨立板）。**不含控制律**：不安裝 Controller、Actu
 ## 速率群組（基準時鐘 1 ms）
 | 群組 | 成員 |
 |---|---|
-| rg1kHz | `flightMode`（role US）→ `chuteServoDriverSim`（[1]，上級開傘 SG90）→ `platform`（最後，踢狗） |
+| rg1kHz | `usBreakwire`（[0]，GPIO21 斷線讀取）→ `flightMode`（[1]，role US）→ `chuteServoDriverSim`（[2]，上級開傘 SG90）→ `platform`（[3]，最後，踢狗） |
 | rg100Hz | `usMpu6050`（[0]）→ `sdLogger`（[1]，flush；寫入在 schedIn，輸入埠只進佇列、不擋 100 Hz）→ `gnssDriver`（[2]）→ `tlmSend`（[3]）→ `comQueue`（[4]）→ `linkDriver`（[5]） |
 | rg1Hz | CdhCore.tlmSend、fileDownlink、systemResources、ComCcsds.comQueue、aggregator、cmdDisp、health、commsBufferManager、`usDht22`（元件規範：偶數 tick 觸發、下一 tick 解碼，每 2 s 一筆；不可接 rg100Hz） |
 
@@ -16,6 +16,7 @@ F´ 標準 0x0100–0x0800（同 DsMcu）。子拓樸 CdhCore／ComCcsds／FileH
 |---|---|---|
 | platform | Mcu.Platform | 0x1000 |
 | flightMode | Mcu.FlightMode（`setDeploymentRole(US)`） | 0x1400 |
+| usBreakwire | Mcu.BreakwireDriver（讀 `flightMode.usBreakwireGpio()`，預設 GPIO21；SIL 用 `SimBreakwireHal`） | 0x1480 |
 | nvFlags | Components.NvFlags（RamNvStore） | 0x6100 |
 | gnssDriver | Components.GnssDriver（暫沿用 TEL0157，型號 TBD） | 0x5000 |
 | usMpu6050 | Components.UsMpu6050Sim（真機換 UsMpu6050 0x4200） | 0x4280 |
@@ -29,10 +30,14 @@ F´ 標準 0x0100–0x0800（同 DsMcu）。子拓樸 CdhCore／ComCcsds／FileH
 
 連線：
 - 上級開傘：`flightMode.chuteCmdOut` → `chuteServoDriverSim.cmdIn`。
-- 紀錄：`usMpu6050.mpuOut` → `sdLogger.mpu6050In`；`usDht22.humTempOut` → `sdLogger.humTempIn`。
+- 上級分離：`usBreakwire.discreteOut` → `flightMode.discreteIn`（上級分離斷線偵測 GPIO21，外部 10 kΩ 上拉到 3.3 V、環路接 GND，連著 LOW／斷開 HIGH；由 `flightMode` FPP 參數 `usBreakwireGpio=21` 設定，ESP32 讀硬體、SIL 用預設連著的 `SimBreakwireHal`）；`usMpu6050.mpuOut[1]` → `flightMode.mpuIn`（上級分離加速度尖峰確認與離台偵測）。
+- 紀錄：`usMpu6050.mpuOut[0]` → `sdLogger.mpu6050In`；`usDht22.humTempOut` → `sdLogger.humTempIn`。
 - GNSS：`gnssDriver.fixOut[0]` → `tlmSend.gnssIn`；`gnssDriver.fixOut[1]` → `sdLogger.gnssIn`。
 - 無線下行（`WirelessDownlink`）：`tlmSend.pktOut[0..3]` → `comQueue.comIn[1..4]` → `comQueue.buffOut` → `framer.comIn` → `framer.framedOut` → `linkDriver.dataIn`；`linkDriver.comStatusOut` → `comQueue.comStatusIn`。
 - SIL 開機在 `loadParameters()` 之後自動 `sdLogger.startLogging(US_LOG)`（飛行紀錄器，不靠 GDS 下 START）。
+
+## 發射台上自檢（FM-18c）
+上級在尚未離台時自檢 MPU6050 與斷線：MPU 缺資料／過期／非有限／靜置不合理連續滿 `t_us_mpu_pad_fault_s`（1.00 s）→ 事件 `UsMpuNoGo`「上級 MPU 異常，禁止發射」；斷線去彈跳後為斷開連續滿 `t_us_bw_pad_fault_s`（1.00 s）→ 事件 `UsBreakwireNoGo`「上級斷線未接好，禁止發射」。恢復持續滿 1.00 s 分別發 `UsMpuGo`／`UsBreakwireGo`。沒有新增遙測頻道。UsMcu 沒有臍帶，不能自己擋發射；發射互鎖在發射架（PadMcu），需地面站或發射架看到這些事件後不發射。詳見 `Components/MCU/FlightMode/README.md`。
 
 ## 無線下行鏈（WiFi STA＋UDP）
 比照 `DsMcu` 既有的 WiFi 下行架構（詳見 `Components/Wireless/WifiDriver/README.md`）：
@@ -73,7 +78,7 @@ F´ 標準 0x0100–0x0800（同 DsMcu）。子拓樸 CdhCore／ComCcsds／FileH
 
 ## GNSS 整合與其他 PR 對齊（#98、#109、#101）
 - **PR #98（GNSS，`Gnss/esp32s3-pinmap`）**：`rg100Hz.RateGroupMemberOut[2]` 已接 `gnssDriver.schedIn`，無線下行接在 `[3..5]`，確保同拍先更新 GNSS 再由 `tlmSend.run` 取樣；`GnssChain` 已接 `gnssDriver.fixOut[0] -> tlmSend.gnssIn` 與 `gnssDriver.fixOut[1] -> sdLogger.gnssIn`。
-- **PR #109（斷線分離，`MCU/us-breakwire-separation`）**：不碰 `rg1kHz`、`UsChain`、`UsRecord` 與 `FlightMode`；Base ID `0x8000–0x8200`、`0x8980` 與 `usBreakwire`（`0x1480`）完全不重疊。
+- **PR #109（斷線分離，`MCU/us-breakwire-separation`）**（已合入本分支）：`rg1kHz` 最前面先執行 `usBreakwire`；無線下行（PR #111）不碰 `rg1kHz`、`UsChain`、`UsRecord` 與 `FlightMode`；Base ID `0x8000–0x8200`、`0x8980` 與 `usBreakwire`（`0x1480`）完全不重疊。
 - **PR #101（移除 LoRa，`Wireless/remove-lora`，已合入 main）**：`UsMcu` 的 `linkDriver` 是 `WifiDriverSim`，與 `DsMcu` 一樣使用 #101 拆出的共用 `LinkDriverCore`。`UsMcu/Top/CMakeLists.txt` 不引用已移除的 `RfDriverSim`，`LINK_PHY=LORA` 直接報錯擋下（LoRa 已全面棄用）。
 
 ## SIL 實跑結果（3 s）
@@ -99,7 +104,7 @@ SIL 預設 MPU 讀值是靜置（accel Z＝2048 LSB＝1 g、gyro＝0），但 `M
 
 ## 上級開傘（S2）
 
-`chuteServoDriverSim`（0x3280）在 rg1kHz member 1 排程，`flightMode.chuteCmdOut → chuteServoDriverSim.cmdIn`。FlightMode 的上級開傘計時（FM-18）到了送出 `ChuteCmd(stage=US)`，驅動在 READY 時把 SG90 從 `closed_us`（預設 1500）開到 `open_us`（預設 2000，+90°），之後保持開著，只開一次。細節見 `Components/Servo/ChuteServoDriver/README.md`。
+`chuteServoDriverSim`（0x3280）在 rg1kHz member 2 排程（`usBreakwire` → `flightMode` 之後、`platform` 之前），`flightMode.chuteCmdOut → chuteServoDriverSim.cmdIn`。FlightMode 的上級開傘計時（FM-18）到了送出 `ChuteCmd(stage=US)`，驅動在 READY 時把 SG90 從 `closed_us`（預設 1500）開到 `open_us`（預設 2000，+90°），之後保持開著，只開一次。細節見 `Components/Servo/ChuteServoDriver/README.md`。
 
 ## 還沒接的
 | 要接的 | 卡在 |
