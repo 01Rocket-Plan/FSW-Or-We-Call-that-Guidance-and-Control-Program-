@@ -20,7 +20,7 @@
 | 箭體 | 外徑 90 mm（OD90）、內徑 80 mm（ID80），長 1.1 m；發動機 CTI Pro24-3G 外殼、74F85 藥柱 | 已完整標示 OD90／ID80；本 README 原本寫的 Ø80 是內徑 |
 | DS／US 飛控 MCU | 都用 ESP32-S3（ESP32-S3-DevKitC-1-N8R8；正式硬體為自製 PCB，模組 ESP32-S3-WROOM-1-N8R8） | 只有 Linux SIL，ESP32 版未做 |
 | 箭地鏈路 | **WiFi 主鏈**（地面 AP＋固定 IP STA、UDP）；LoRa **已全面移除**；BLE 保留為現有備用選項。日後若需要長距離鏈路，優先考慮藍牙或 nRF（法規考量） | `LINK_PHY` 預設 `WIFI`；原 LoRa 驅動（`RfDriver`/`RfDriverSim`）與 `LINK_PHY=LORA` 已移除，共用核心拆為 `LinkDriverCore` |
-| WiFi 節點 | 4 個：DsMcu、UsMcu、DsCam、UsCam（上級相機 XIAO ESP32S3 也連 WiFi） | 已採用 DsMcu .11、UsMcu .12、DsCam .13、UsCam .14（埠 4211～4214）；`WifiDriver/README.md` 已補上 UsCam；目前只有 `DsMcu` 部署接了無線下行鏈，`UsMcu`、`DsCam`、`UsCam` 的部署接線待做 |
+| WiFi 節點 | 4 個：DsMcu、UsMcu、DsCam、UsCam（上級相機 XIAO ESP32S3 也連 WiFi） | 已採用 DsMcu .11、UsMcu .12、DsCam .13、UsCam .14（埠 4211～4214）；`WifiDriver/README.md` 已補上 UsCam；目前 `DsMcu`、`UsMcu` 部署已接無線下行鏈（`UsMcu` 只接下行，未接上行），`DsCam`、`UsCam` 的部署接線待做 |
 | 尾翼舵機 | 4×SG90（下級尾段） | SG90 ×4，一致 |
 | 級間分離 | 2×MG92B，左右各一，分離時往外轉 5～10°；控制方式照舊設定 | S1：程式已改為 2×MG92B（SEP_L／SEP_R，GPIO15／16，LEDC ch 4／5，遮罩 0x03，不錯開）；尾翼 SG90 改 GPIO4–7；LEDC 改 ESP32-S3 low-speed。`Components/MCU/FlightMode/` 的 README 已對齊 2×MG92B；程式註解仍有 MG996R ×3、錯開的過時文字，由 MCU 組另改（FlightMode 邏輯不動） |
 | 下級降落傘 | 無作動器，分離時由脆弱繩扯出 | **Edward 2027-01-01 定案保留** FlightMode 的下級開傘指令；此指令不驅動任何硬體。用作紀錄中的預測時間戳，回收資料後用來比對事件發生時間與實際開傘時間大約相差多少 |
@@ -58,7 +58,7 @@
 | 部署 | 1 kHz | 100 Hz | 1 Hz | 看哪裡 |
 |---|---|---|---|---|
 | DsMcu | silImuFeed → estimator → flightMode → controller → actuatorMgr → platform（照資料流排） | baroDriverSim → tlmSend → comQueue → linkDriver（WifiDriverSim，無線下行鏈）→ gnssDriver | F´ 標準服務（CdhCore.tlmSend、fileDownlink、ComCcsds.comQueue、cmdDisp、health…） | [`topology.fpp`](Deployments/DsMcu/Top/topology.fpp#L76)、[`DsMcuTopology.cpp`](Deployments/DsMcu/Top/DsMcuTopology.cpp#L11) |
-| UsMcu | flightMode → chuteServoDriverSim → platform | usMpu6050 → sdLogger → gnssDriver | F´ 標準服務、usDht22 | [`topology.fpp`](Deployments/UsMcu/Top/topology.fpp#L63) |
+| UsMcu | flightMode → chuteServoDriverSim → platform | usMpu6050 → sdLogger → gnssDriver→ tlmSend → comQueue → linkDriver（WifiDriverSim，無線下行鏈） | F´ 標準服務、usDht22 | [`topology.fpp`](Deployments/UsMcu/Top/topology.fpp#L62) |
 | PadMcu | padController | — | F´ 標準服務 | [`topology.fpp`](Deployments/PadMcu/Top/topology.fpp#L59) |
 | DsCam | — | dsCam.sched100Hz、sdLogger | dsCam.sched1Hz、F´ 標準服務 | [`topology.fpp`](Deployments/DsCam/Top/topology.fpp#L59) |
 | UsCam | — | usCam.sched100Hz、sdLogger | usCam.sched1Hz、F´ 標準服務 | [`topology.fpp`](Deployments/UsCam/Top/topology.fpp#L59) |

@@ -92,6 +92,7 @@ class TlmSendCore {
   bool setRateDiv(uint16_t apid, uint32_t rateDiv);
 
   void setSource(TlmSource s) { m_src = s; }
+  TlmSource source() const { return m_src; }
   void setBootCount(uint8_t b) { m_boot = b; }
 
   void tick();

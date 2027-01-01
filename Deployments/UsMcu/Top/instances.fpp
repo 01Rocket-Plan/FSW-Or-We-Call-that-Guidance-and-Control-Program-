@@ -8,13 +8,13 @@ module UsMcu {
   }
 
   # ---------------------------------------------------------------- 主動元件
-  @ 1 kHz：flightMode（US 精簡狀態）→ platform
+  @ 1 kHz：flightMode（US 精簡狀態）→ chuteServoDriverSim（上級開傘）→ platform
   instance rg1kHz: Svc.ActiveRateGroup base id 0x0100 \
     queue size Default.QUEUE_SIZE \
     stack size Default.STACK_SIZE \
     priority 50
 
-  @ 100 Hz：usMpu6050 → sdLogger.flush
+  @ 100 Hz：usMpu6050 → sdLogger.flush →gnssDriver→ tlmSend → comQueue → linkDriver
   instance rg100Hz: Svc.ActiveRateGroup base id 0x0200 \
     queue size Default.QUEUE_SIZE \
     stack size Default.STACK_SIZE \
@@ -68,5 +68,15 @@ module UsMcu {
   @ 型號暫沿用 TEL0157；各級最終型號 TBD，待 Edward 決定。
   @ Linux SIL：真驅動沒有硬體 UART，只接受 uartRecv 注入（本拓樸未接 uartRecv）。
   instance gnssDriver: Components.GnssDriver base id 0x5000
+
+  # ---------------------------------------------------------------- 無線組下行鏈（WiFi STA＋UDP，192.168.4.12:4212）
+  # 全部 passive，run 掛 rg100Hz；本 PR 不含上行與 UplinkAuth。
+  @ 遙測排程（UsMcu：TlmSource::US，停用 CorePack）：pktOut[0..3] ＝ P1..P4 → comQueue.comIn[1..4]
+  instance tlmSend: Components.TlmSend base id 0x8000
+  @ 空中幀組幀（§2；標頭 26 B＋酬載＋CRC-32 4 B）
+  instance framer: Components.Framer base id 0x8100
+  @ P0..P4 下行優先佇列（guarded comIn）
+  instance comQueue: Components.ComQueue base id 0x8200
+  # 鏈路驅動實例 linkDriver 定義於 link_driver_instance.fpp（由 CMake LINK_PHY 產生，預設 WIFI＝WifiDriverSim 0x8980）
 
 }

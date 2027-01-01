@@ -24,7 +24,7 @@
 
 ## 如何選擇載體（`LINK_PHY`）
 
-`DsMcu` 拓樸使用穩定實例名稱 `linkDriver`，連線只寫一次，在 CMake 設定時替換元件型別與 Base ID：
+`DsMcu` 與 `UsMcu` 拓樸皆使用穩定實例名稱 `linkDriver`，連線只寫一次，在 CMake 設定時替換元件型別與 Base ID（`UsMcu` 僅支援 `LINK_PHY=WIFI`，選 `LORA` 會明確報錯）：
 
 ```bash
 # 預設 WiFi（WifiDriverSim, 0x8980）
@@ -55,7 +55,7 @@ SSID／密碼只由 `IWifiCredStore`（真機由平台從 NVS 或外部設定實
 
 ## 其他節點日後接法
 
-目前五個 SIL 部署中只有 `DsMcu` 有無線下行鏈。`UsMcu`、`DsCam` 與 `UsCam` 的部署接線都尚未完成；上表為它們預留 IP 與埠（`UsCam` 為 `192.168.4.14`＝`0xC0A8040E`，埠 `4214`）。`UsCam` 部署目前仍使用 OV7670 模擬驅動，改為 XIAO ESP32S3 由相機組負責。倉庫內目前沒有地面端「埠 → 節點」的對照程式。日後 `UsMcu`、`DsCam` 或 `UsCam` 接上無線驅動時：
+目前五個 SIL 部署中，`DsMcu`（`192.168.4.11:4211`）與 `UsMcu`（`192.168.4.12:4212`，僅下行、無上行）皆已接上 WiFi 下行鏈。`DsCam` 與 `UsCam` 的部署接線尚未完成；上表為它們預留 IP 與埠（`UsCam` 為 `192.168.4.14`＝`0xC0A8040E`，埠 `4214`）。`UsCam` 部署目前仍使用 OV7670 模擬驅動，改為 XIAO ESP32S3 由相機組負責。倉庫內目前沒有地面端「埠 → 節點」的對照程式。日後 `DsCam` 或 `UsCam` 接上無線驅動時：
 - 沿用相同的 `linkDriver` 與 `LINK_PHY` 機制；
 - 依上表調整該部署的 `staticIp`、`localPort` 與 `peerPort` 參數（`UsMcu`：`192.168.4.12`／`4212`；`DsCam`：`192.168.4.13`／`4213`；`UsCam`：`192.168.4.14`／`4214`），`peerIp` 與 `gatewayIp` 均指向地面 AP（`192.168.4.1`）。
 

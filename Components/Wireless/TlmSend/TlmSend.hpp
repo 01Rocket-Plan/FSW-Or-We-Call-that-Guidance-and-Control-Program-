@@ -10,6 +10,7 @@
 
 #include "Components/Wireless/Ports/LogicalPacket.hpp"
 #include "Components/Wireless/TlmSend/TlmSendComponentAc.hpp"
+#include "Components/Wireless/TlmSend/CorePackCodec.hpp"
 #include "Components/Wireless/TlmSend/TlmSendCore.hpp"
 
 namespace Components {
@@ -36,9 +37,20 @@ class TlmSend final : public TlmSendComponentBase,
   //! 遙測寫出間隔（rg100Hz 下 100 拍＝1 Hz）
   static constexpr U32 kTlmEveryTicks = 100;
 
+  //! 依部署設定幀來源（預設 DS；UsMcu 呼叫 setSource(TlmSource::US)）
+  void setSource(TlmSource src);
+  TlmSource source() const;
+
+  //! 設定單一 APID 的每部署預設速率分頻（prmDb 未存檔時生效；0＝停用）
+  void setDefaultRateDiv(U16 apid, U32 rateDiv);
+
+  //! 已送出之邏輯封包數（供 SIL 摘要紀錄）
+  U32 pktsSent() const { return m_pktsSent; }
+
  private:
   // ---- 埠／指令
   void run_handler(FwIndexType portNum, U32 context) override;
+  void gnssIn_handler(FwIndexType portNum, const RocketTypes::GnssFix& fix) override;
   void SET_ENABLED_cmdHandler(FwOpcodeType opCode, U32 cmdSeq, U16 apid, U8 enabled) override;
 
   // ---- 參數
@@ -59,6 +71,14 @@ class TlmSend final : public TlmSendComponentBase,
   U32 m_runCount;
   U32 m_pktsSent;
   U32 m_tlmDiv;
+  U32 m_defaultRateP1;
+  U32 m_defaultRateP2;
+  U32 m_defaultRateP3;
+  U32 m_defaultRateP4;
+  U32 m_defaultRateCore;
+  U32 m_defaultRateGps;
+  GpsPack::Pack m_lastGps;
+  bool m_haveGps;
   //! 下游 comQueue.comIn 在呼叫內同步複製（全鏈被動）→ 單一暫存即可
   U8 m_pktBuf[WirelessPkt::kMaxBytes];
 };
