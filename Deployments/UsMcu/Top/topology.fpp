@@ -31,6 +31,7 @@ module UsMcu {
     instance sdLogger
     instance nvFlags
     instance chuteServoDriverSim
+    instance gnssDriver
 
     instance tlmSend
     instance comQueue
@@ -79,7 +80,7 @@ module UsMcu {
       rateGroupDriver.CycleOut[Ports_RateGroups.rg100Hz] -> rg100Hz.CycleIn
       rg100Hz.RateGroupMemberOut[0] -> usMpu6050.schedIn
       rg100Hz.RateGroupMemberOut[1] -> sdLogger.schedIn
-      # [2] 預留給 PR #98（gnssDriver.schedIn），確保 GNSS 更新先於 tlmSend.run
+      rg100Hz.RateGroupMemberOut[2] -> gnssDriver.schedIn
       rg100Hz.RateGroupMemberOut[3] -> tlmSend.run
       rg100Hz.RateGroupMemberOut[4] -> comQueue.run
       rg100Hz.RateGroupMemberOut[5] -> linkDriver.run
@@ -105,6 +106,12 @@ module UsMcu {
       flightMode.chuteCmdOut -> chuteServoDriverSim.cmdIn
     }
 
+    # GNSS（C6）：送遙測與紀錄，不接任何估態或控制元件。
+    connections GnssChain {
+      gnssDriver.fixOut[0] -> tlmSend.gnssIn
+      gnssDriver.fixOut[1] -> sdLogger.gnssIn
+    }
+
     connections UsRecord {
       usMpu6050.mpuOut -> sdLogger.mpu6050In
       usDht22.humTempOut -> sdLogger.humTempIn
@@ -126,7 +133,6 @@ module UsMcu {
       # 本 PR 不接上行（linkDriver.dataOut 維持不接，不含 UplinkAuth）。
       # 待接：
       #   comQueue.comIn[0] ← P0 事件來源（Issue #87，須另行核准）；
-      #   gnssDriver.fixOut[0] -> tlmSend.gnssIn（待 PR #98 合入後單行補接）；
       #   linkDriver.healthOut → 健康監看
     }
 

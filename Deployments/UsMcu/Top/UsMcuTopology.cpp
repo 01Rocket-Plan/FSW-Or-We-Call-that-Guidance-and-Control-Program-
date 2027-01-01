@@ -4,6 +4,7 @@
 // ======================================================================
 #include "Deployments/UsMcu/Top/UsMcuTopologyAc.hpp"
 #include "Components/MCU/Platform/Esp32S3Pins.hpp"  // M1：ESP32-S3 腳位表（本部署選 UsMcu）
+#include <Components/Gnss/GnssDriver/GnssPins.hpp>
 #include <Fw/Logger/Logger.hpp>
 
 namespace UsMcu {
@@ -24,6 +25,11 @@ enum TopologyConstants {
 };
 
 void configureTopology() {
+  // ESP32-S3：UsMcu GNSS 使用 UART1，GPIO17 TX、GPIO18 RX（docs/hardware/PINMAP.md）。
+  // Linux SIL 不開硬體。初始化失敗時 GNSS 驅動會進 FAULT，其餘系統照常啟動。
+  if (!gnssDriver.configureHardware(Gnss::kUsMcuUart)) {
+    Fw::Logger::log("UsMcu gnssDriver UART1 init failed\n");
+  }
   rateGroupDriver.configure(rateGroupDivisorsSet);
   rg1kHz.configure(rg1kHzContext);
   rg100Hz.configure(rg100HzContext);

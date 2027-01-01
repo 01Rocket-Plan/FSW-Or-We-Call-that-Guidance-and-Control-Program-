@@ -14,7 +14,7 @@ module UsMcu {
     stack size Default.STACK_SIZE \
     priority 50
 
-  @ 100 Hz：usMpu6050 → sdLogger.flush →（[2] 預留給 PR #98 gnssDriver）→ tlmSend → comQueue → linkDriver
+  @ 100 Hz：usMpu6050 → sdLogger.flush →gnssDriver→ tlmSend → comQueue → linkDriver
   instance rg100Hz: Svc.ActiveRateGroup base id 0x0200 \
     queue size Default.QUEUE_SIZE \
     stack size Default.STACK_SIZE \
@@ -63,6 +63,11 @@ module UsMcu {
   @ 上級開傘 SG90（PINMAP §4：GPIO4，LEDC ch 0）。SIL 用 Sim；真機換 ChuteServoDriver 0x3200。
   @ Base ID 0x3280 ＝ 0x3200 + 0x80（0x3200 原為已取消的雲台實例）
   instance chuteServoDriverSim: Components.ChuteServoDriverSim base id 0x3280
+  # ---------------------------------------------------------------- GNSS（docs/hardware/PINMAP.md）
+  @ 上下級共用的 GNSS 真驅動；UART1 GPIO17（TX→GNSS RX）、GPIO18（RX←GNSS TX）
+  @ 型號暫沿用 TEL0157；各級最終型號 TBD，待 Edward 決定。
+  @ Linux SIL：真驅動沒有硬體 UART，只接受 uartRecv 注入（本拓樸未接 uartRecv）。
+  instance gnssDriver: Components.GnssDriver base id 0x5000
 
   # ---------------------------------------------------------------- 無線組下行鏈（WiFi STA＋UDP，192.168.4.12:4212）
   # 全部 passive，run 掛 rg100Hz；本 PR 不含上行與 UplinkAuth。

@@ -29,7 +29,7 @@
 | 感測器 | DS ICM-20948、DS BME680、US MPU6050，皆為 I2C | 一致，部分尚未接線 |
 | SD 紀錄 | 上下級都有 SD 卡，兩級都用 SPI | `SdLogger` 已支援 DS_LOG／US_LOG；硬體 SPI 後端待接 |
 | 上級雲台 | 取消 | S2：雲台實例與腳位已移除；`ServoRole.GIMBAL` 只保留數值。上行 opcode `0x0200` 的 HMAC 豁免與白名單項目已移除，預設全部上行指令一律需要 HMAC |
-| GNSS | 上下級正式 PCB 各有一顆，皆接 UART1 GPIO17／18；先沿用 TEL0157，各級型號待定 | `GnssDriver`（TEL0157），尚未接線 |
+| GNSS | 上下級正式 PCB 各有一顆，皆接 UART1 GPIO17／18；先沿用 TEL0157，各級型號待定 | `GnssDriver`（暫沿用 TEL0157）已加入 DsMcu、UsMcu；UsMcu `fixOut[0]` 接 `tlmSend.gnssIn`、`fixOut[1]` 接 `sdLogger.gnssIn`；DsMcu `fixOut[0]` 與 `fixOut[1]` 皆未接線；ESP32-S3 實機尚未驗證 |
 | 下級相機 DsCam | XIAO ESP32S3，尾端外掛 | DsCam 部署已改為 XIAO ESP32S3（型號 `XIAO_ESP32S3`） |
 | 上級相機 | XIAO ESP32S3，上級底部朝下 | UsCam 部署已改用共用的 `Esp32CamSim`（XIAO ESP32S3）；舊 OV7670 驅動移到備用分支 `Camera/ov7670-spare` |
 | 相機接線 | 兩級相機都以導線接到相機板腳位，連接 MCU（CamLink，採用 I2C）與 SD 卡；由各級供電系統以一條電源線向下插到相機板供電 | CamLink I2C（PR #104 已定案並合併）：相機側 XIAO ESP32S3 SDA GPIO5（D4）／SCL GPIO6（D5），飛控側 GPIO8（SDA）／GPIO9（SCL），7-bit 位址 0x2A；常數見 Components/Camera/DsCam/ICamLink.hpp，與 main 相同；尚未硬體實測 |
@@ -57,13 +57,13 @@
 
 | 部署 | 1 kHz | 100 Hz | 1 Hz | 看哪裡 |
 |---|---|---|---|---|
-| DsMcu | silImuFeed → estimator → flightMode → controller → actuatorMgr → platform（照資料流排） | baroDriverSim → tlmSend → comQueue → linkDriver（WifiDriverSim，無線下行鏈） | F´ 標準服務（CdhCore.tlmSend、fileDownlink、ComCcsds.comQueue、cmdDisp、health…） | [`topology.fpp`](Deployments/DsMcu/Top/topology.fpp#L76)、[`DsMcuTopology.cpp`](Deployments/DsMcu/Top/DsMcuTopology.cpp#L11) |
-| UsMcu | flightMode → chuteServoDriverSim → platform | usMpu6050 → sdLogger → （[2] 預留給 GNSS）→ tlmSend → comQueue → linkDriver（WifiDriverSim，無線下行鏈） | F´ 標準服務、usDht22 | [`topology.fpp`](Deployments/UsMcu/Top/topology.fpp#L62) |
+| DsMcu | silImuFeed → estimator → flightMode → controller → actuatorMgr → platform（照資料流排） | baroDriverSim → tlmSend → comQueue → linkDriver（WifiDriverSim，無線下行鏈）→ gnssDriver | F´ 標準服務（CdhCore.tlmSend、fileDownlink、ComCcsds.comQueue、cmdDisp、health…） | [`topology.fpp`](Deployments/DsMcu/Top/topology.fpp#L76)、[`DsMcuTopology.cpp`](Deployments/DsMcu/Top/DsMcuTopology.cpp#L11) |
+| UsMcu | flightMode → chuteServoDriverSim → platform | usMpu6050 → sdLogger → gnssDriver → tlmSend → comQueue → linkDriver（WifiDriverSim，無線下行鏈） | F´ 標準服務、usDht22 | [`topology.fpp`](Deployments/UsMcu/Top/topology.fpp#L62) |
 | PadMcu | padController | — | F´ 標準服務 | [`topology.fpp`](Deployments/PadMcu/Top/topology.fpp#L59) |
 | DsCam | — | dsCam.sched100Hz、sdLogger | dsCam.sched1Hz、F´ 標準服務 | [`topology.fpp`](Deployments/DsCam/Top/topology.fpp#L59) |
 | UsCam | — | usCam.sched100Hz、sdLogger | usCam.sched1Hz、F´ 標準服務 | [`topology.fpp`](Deployments/UsCam/Top/topology.fpp#L59) |
 
-元件 README 裡預定、但尚未接線的速率：ImuDriver 1 kHz、GnssDriver rg100Hz、UmbilicalLink 10 Hz（TlmSend 已在 DsMcu rg100Hz，P1 `rateDiv=10` 約 10 Hz）。DsMcu 尚未接線的連線列在 [`topology.fpp` 的 DsChain 註解](Deployments/DsMcu/Top/topology.fpp#L108)。
+元件 README 裡預定、但尚未接線的速率：ImuDriver 1 kHz、UmbilicalLink 10 Hz（TlmSend 已在 DsMcu rg100Hz，P1 `rateDiv=10` 約 10 Hz）。DsMcu 尚未接線的連線列在 [`topology.fpp` 的 DsChain 註解](Deployments/DsMcu/Top/topology.fpp#L111)。
 
 ### 飛控（MCU）
 | 看什麼 | 路徑 | 說明 |
@@ -117,7 +117,7 @@
 | DS IMU（ICM-20948） | [`Components/EnvSensing/ImuDriver/`](Components/EnvSensing/ImuDriver/README.md) | 輸出已轉成機體系；尚未接線（SIL 用 SilImuFeed） |
 | 氣壓計（BME680） | [`Components/EnvSensing/BaroDriver/`](Components/EnvSensing/BaroDriver/README.md) | DsMcu 用 `baroDriverSim` @ 100 Hz |
 | US MPU6050、DHT22（只記錄） | [`UsMpu6050/`](Components/EnvSensing/UsMpu6050/README.md)、[`UsDht22/`](Components/EnvSensing/UsDht22/README.md) | 尚未接線 |
-| GNSS（TEL0157） | [`Components/Gnss/GnssDriver/`](Components/Gnss/GnssDriver/README.md)、[`GnssDriverSim/`](Components/Gnss/GnssDriverSim/GnssDriverSim.cpp) | 失鎖表在 README；尚未接線 |
+| GNSS（TEL0157） | [`Components/Gnss/GnssDriver/`](Components/Gnss/GnssDriver/README.md)、[`GnssDriverSim/`](Components/Gnss/GnssDriverSim/GnssDriverSim.cpp) | 失鎖表與 `fixOut` 接線狀態在 README；不接 estimator |
 | 上級相機 UsCam（XIAO ESP32S3） | [`Components/Camera/DsCam/`](Components/Camera/DsCam/README.md) | UsCam 部署用 `Esp32CamSim`（角色 `US_CAM`），與 DsCam 共用 |
 | 下級相機 DsCam（XIAO ESP32S3） | [`Components/Camera/DsCam/`](Components/Camera/DsCam/README.md)、[`CamTiming.hpp`](Components/Camera/DsCam/CamTiming.hpp) | DsCam 部署用 `Esp32CamSim`；共用型別在 [`CamTypes/`](Components/Camera/CamTypes/README.md) |
 | SD 紀錄 | [`Components/Recorder/SdLogger/`](Components/Recorder/SdLogger/README.md) | 紀錄頻道 ID 在 [`RecordChannels.hpp`](Components/Recorder/SdLogger/RecordChannels.hpp) |

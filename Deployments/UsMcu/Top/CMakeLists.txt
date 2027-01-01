@@ -48,6 +48,7 @@ register_fprime_module(
     DEPENDS
         Fw_Logger
         ${LINK_DRIVER_DEP}
+        Components_Gnss_GnssDriver
 )
 
 # M1：ESP32-S3 腳位表編譯期選 UsMcu（Components/MCU/Platform/Esp32S3Pins.hpp 的 Board 別名）
