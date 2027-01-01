@@ -44,15 +44,15 @@
 - 兩個部署都在 `configureTopology()` 呼叫各自的硬體初始化。ESP32-S3 上由 Core 每次輪詢時非阻塞讀取硬體 UART 一次；初始化失敗或讀取錯誤會讓 GNSS 驅動進 `FAULT`，不中止飛行。其他 ESP 晶片編譯此驅動會報錯。
 - Linux SIL 不開硬體；兩個部署用的是真驅動 `gnssDriver`（`0x5000`），沒有接 `uartRecv`，也沒有部署 `gnssDriverSim`，所以 SIL 不會自行產生 GNSS 定位；未注入資料時，`SELFTEST_TIMEOUT_S` 到時會依既有行為進入 `FAULT`（SELFTEST_FAIL）。外部注入的 `uartRecv` 仍保留給主機使用；真機模式下忽略外部注入。
 
-`GnssDriver` 與 `GnssDriverSim` 的 `fixOut` 改為兩個輸出索引，同一筆定位只送到已接線的索引：`[0]` 預留給遙測，`[1]` 預留給 SD 紀錄。部署使用真驅動 `gnssDriver`，沒有部署 `gnssDriverSim`。
+`GnssDriver` 與 `GnssDriverSim` 的 `fixOut` 改為兩個輸出索引，同一筆定位只送到已接線的索引：`[0]` 用於遙測，`[1]` 用於 SD 紀錄。部署使用真驅動 `gnssDriver`，沒有部署 `gnssDriverSim`。
 
 | 部署 | `gnssDriver.fixOut[0]`（遙測） | `gnssDriver.fixOut[1]`（紀錄） |
 |---|---|---|
 | DsMcu | **未接線** | **未接線** |
-| UsMcu | **未接線** | `sdLogger.gnssIn`（既有的 `SdLoggerSim`，`0x2080`） |
+| UsMcu | `tlmSend.gnssIn` | `sdLogger.gnssIn`（既有的 `SdLoggerSim`，`0x2080`） |
 
-- DsMcu 的 `tlmSend` 目前沒有 GNSS 輸入埠；DsMcu 與 UsMcu 分別沒有 `sdLogger` 與自訂 `tlmSend`。這些留待後續 PR。因此 DsMcu 的 GNSS 定位目前只更新 `gnssDriver` 自己的標準 F´ 遙測，不會傳給其他元件；UsMcu 的定位會寫入模擬 SD。
-- 所有 GNSS 定位都不接 estimator。Issue #87 的 P0（`comQueue.comIn[0]`）與 `tlmIn` 未變更，TlmSend 與 SdLogger 元件也未變更。
+- UsMcu 的定位會同時送到自訂 `tlmSend` 經 WiFi 下行，並寫入模擬 SD。DsMcu 的 `tlmSend` 也有 `gnssIn` 埠，但 DsMcu 的 `fixOut[0]` 尚未接上；DsMcu 也沒有 `sdLogger`。因此 DsMcu 的 GNSS 定位目前只更新 `gnssDriver` 自己的標準 F´ 遙測，不會傳給其他元件。
+- 所有 GNSS 定位都不接 estimator。Issue #87 的 P0（`comQueue.comIn[0]`）與 `tlmIn` 未變更。
 - 標準 F´ 遙測（`gnssDriver.tlmOut`）由拓樸既有的遙測連線送到 `CdhCore.tlmSend`，不是自訂的 `Components.TlmSend`；事件、指令與參數也由既有的對應連線處理。
 
 ### 驗證方式

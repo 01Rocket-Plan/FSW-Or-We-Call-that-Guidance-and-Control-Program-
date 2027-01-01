@@ -13,7 +13,7 @@ module Components {
     sync input port schedIn: Svc.Sched
     @ GnssFix v0.2 → tlmSend / sdLogger only
     # [0] 預留給遙測，[1] 預留給 SD 紀錄；F´ 單一輸出埠只能接一個目的地，故用兩個索引。
-    # 目前只有 UsMcu 的 [1] 接到 sdLogger.gnssIn，其餘皆未接線。
+    # 目前 UsMcu 的 [0] 接到 tlmSend.gnssIn、[1] 接到 sdLogger.gnssIn；DsMcu 的兩個輸出皆未接線。
     output port fixOut: [2] RocketTypes.GnssData
 
     time get port timeCaller

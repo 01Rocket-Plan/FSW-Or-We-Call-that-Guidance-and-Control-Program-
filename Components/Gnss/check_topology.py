@@ -38,8 +38,8 @@ for d in ("DsMcu", "UsMcu"):
         if "->" in line and re.search(r"\bgnssDriver\b", line):
             actual.append(" ".join(line.split()))
     outputs = sorted(x for x in actual if x.startswith("gnssDriver."))
-    # DsMcu：兩個輸出都未接；UsMcu：只有 [1] 接既有 sdLogger，[0] 未接。
-    expected = [] if d == "DsMcu" else ["gnssDriver.fixOut[1] -> sdLogger.gnssIn"]
+    # DsMcu：兩個輸出都未接；UsMcu：[0] 接 tlmSend，[1] 接既有 sdLogger。
+    expected = [] if d == "DsMcu" else ["gnssDriver.fixOut[0] -> tlmSend.gnssIn", "gnssDriver.fixOut[1] -> sdLogger.gnssIn"]
     need(outputs == expected, d + ": GNSS 輸出連線不符: " + repr(outputs))
     inputs = [x for x in actual if not x.startswith("gnssDriver.")]
     need(len(inputs) == 1 and re.fullmatch(r"rg100Hz\.RateGroupMemberOut\[\d+\] -> gnssDriver\.schedIn", inputs[0]),

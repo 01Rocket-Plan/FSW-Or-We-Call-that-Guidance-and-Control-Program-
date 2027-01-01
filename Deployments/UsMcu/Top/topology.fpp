@@ -106,9 +106,9 @@ module UsMcu {
       flightMode.chuteCmdOut -> chuteServoDriverSim.cmdIn
     }
 
-    # GNSS（C6）：目前只送紀錄，不接任何估態或控制元件。
+    # GNSS（C6）：送遙測與紀錄，不接任何估態或控制元件。
     connections GnssChain {
-      # fixOut[0]（遙測）仍不接線：上級下行鏈定案走 WiFi（UsMcu 192.168.4.12:4212），但 UsMcu 目前還沒有自訂 tlmSend，也沒有接 WiFi 下行；之後由無線組另開 PR 接上。
+      gnssDriver.fixOut[0] -> tlmSend.gnssIn
       gnssDriver.fixOut[1] -> sdLogger.gnssIn
     }
 
@@ -133,7 +133,6 @@ module UsMcu {
       # 本 PR 不接上行（linkDriver.dataOut 維持不接，不含 UplinkAuth）。
       # 待接：
       #   comQueue.comIn[0] ← P0 事件來源（Issue #87，須另行核准）；
-      #   gnssDriver.fixOut[0] -> tlmSend.gnssIn（待 PR #98 合入後單行補接）；
       #   linkDriver.healthOut → 健康監看
     }
 

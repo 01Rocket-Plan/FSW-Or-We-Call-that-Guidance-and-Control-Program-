@@ -52,7 +52,7 @@
 
 ## 待辦
 
-- `gnssIn`（`RocketTypes.GnssData`）已新增為選接輸入埠：收到 `GnssFix` 後經 `GpsPack::fromRadAndMeters` 轉存快取（`lat_rad`／`lon_rad` → `1e-7°`、`altMsl_m` → `mm`；`[14..15]` 依定義填 hdop×100＝`clamp(round(hdop * 100), 0, 65535)`，`hdop` 為 NaN 或 ≤0 時填 0）。未接或尚未收到樣本時仍以全 0 版面送出。
+- `gnssIn`（`RocketTypes.GnssData`）已新增為選接輸入埠：收到 `GnssFix` 後經 `GpsPack::fromRadAndMeters` 轉存快取（`lat_rad`／`lon_rad` → `1e-7°`、`altMsl_m` → `mm`；`[14..15]` 依定義填 hdop×100＝`clamp(round(hdop * 100), 0, 65535)`，`hdop` 為 NaN 或 ≤0 時填 0）。UsMcu 已接 `gnssDriver.fixOut[0] -> tlmSend.gnssIn`，收到定位後送出該定位；DsMcu 尚未接此埠。尚未收到樣本時（DsMcu 未接線，或 UsMcu 的 GNSS 還沒有輸出）仍以全 0 版面送出；Linux SIL 的 UsMcu 使用真驅動 `gnssDriver`，預設不會自行產生 GNSS 定位。
 - 每部署設定：`setSource(TlmSource)` 與 `setDefaultRateDiv(apid, rateDiv)` 供不同部署調整來源與預設速率（`UsMcu` 設為 `TlmSource::US` 並預設停用 `CorePack`，若 `prmDb` 有存檔則以參數為準）。
 - `CorePack` 的真值來源埠（舵機／姿態 `tlmIn`）尚未接，仍以全 0 版面送出。
 - APID 數值待確認。
