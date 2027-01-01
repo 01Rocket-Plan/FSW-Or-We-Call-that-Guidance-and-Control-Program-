@@ -1,13 +1,13 @@
 # PadLink：箭↔發射架、發射架↔地面站（Issue #24）
 
 - 負責：無線組（Edward）
-- 補 Issue #24 漏掉的兩條鏈路。原本只有「箭↔地面站」（LoRa Ra-02，見 RfDriver／Framer）。
+- 補 Issue #24 漏掉的兩條鏈路。原本只有「箭↔地面站」（現為 WiFi 主鏈／BLE 備用，見 WifiDriver／BleDriver／Framer；原 LoRa 已全面棄用並移除）。
 
 ## 三條鏈路總覽
 
 | # | 鏈路 | 實體 | 方向 | 內容 | 程式 |
 |---|---|---|---|---|---|
-| 1 | 箭 ↔ 地面站 | LoRa Ra-02 433 MHz（SX1278） | 雙向 | 遙測、密碼中止 | `RfDriver`、`Framer`…（既有 PR） |
+| 1 | 箭 ↔ 地面站 | WiFi（主鏈；BLE 備用；原 LoRa 已移除） | 雙向 | 遙測、密碼中止 | `WifiDriver`、`BleDriver`、`LinkDriverCore`、`Framer`… |
 | 2 | 箭 ↔ 發射架 | **有線臍帶 UART**（箭尾 umbilical，離軌時拔脫） | 雙向 | 箭 → 架：READY／BIT、飛行模式、電池電壓；架 → 箭：架狀態、倒數、點火／推力確認／夾持旗標 | `UmbilicalLink`（DsMcu）↔ `PadController`（PadMcu） |
 | 3 | 發射架 ↔ 地面站 | **NRF24L01 2.4 GHz**（不上箭，xmind） | 雙向 | 架上狀態燈；ARM／LAUNCH／ABORT／DISARM／心跳 | `PadController`（PadMcu） |
 

@@ -1,27 +1,27 @@
 // ======================================================================
 // \title  BleLinkCore.hpp
 // \author 無線組（Viktor）
-// \brief  BLE 傳輸層核心：把 RfDriverCore 的 IRfBus（整幀寫／位元組讀）接到 BLE GATT。
+// \brief  BLE 傳輸層核心：把 LinkDriverCore 的 ILinkBus（整幀寫／位元組讀）接到 BLE GATT。
 //
-//   定位：LoRa（RfDriver，0x8400）的「藍牙備用傳輸」。主線 MCU 為初代 ESP32（ESP32 DevKit U1，
+//   定位：WiFi 主鏈（WifiDriver，0x8900）的「藍牙備用傳輸」（原 LoRa RfDriver 已全面棄用並移除）。主線 MCU 為初代 ESP32（ESP32 DevKit U1，
 //   BLE 4.2）；備用 MCU 為 STM32WB55CGU6（BLE 5.4）。上層（Framer／ComQueue／UplinkAuth）完全不變：
-//     ComQueue → Framer 幀 → RfDriverCore（同一份，不改）→ BleLinkCore（本檔）→ IBleHal
+//     ComQueue → Framer 幀 → LinkDriverCore（同一份，不改）→ BleLinkCore（本檔）→ IBleHal
 //       → 平台 BLE 堆疊（ESP-IDF NimBLE／Bluedroid，或 STM32_WPAN／CPU2）
 //
-//   為什麼要切片：Framer 幀上限 255 B（LoRa FIFO 決定），BLE 一個 GATT notification／write 的
+//   為什麼要切片：Framer 預設幀上限 255 B，BLE 一個 GATT notification／write 的
 //   資料最多 ATT_MTU − 3 B（MTU 協商前 23 → 20 B）。所以每幀切成多片，每片前面加 1 B 片頭：
 //     bit7 FIRST、bit6 LAST、bit5..0 片序號（每方向各自累加，mod 64）
 //   一幀只有一片時 FIRST|LAST 同時成立。
 //
-//   掉線處理（對齊 RfDriver 合約 §4「下行不重傳、丟了就計數」）：
-//     - 沒有連線（中心端不在）→ writeFrame 回 0，RfDriverCore 記 TX_FAIL／TxDroppedCount，
+//   掉線處理（對齊無線驅動合約 §4「下行不重傳、丟了就計數」）：
+//     - 沒有連線（中心端不在）→ writeFrame 回 0，LinkDriverCore 記 TX_FAIL／TxDroppedCount，
 //       本層另記 noLinkDrops。不阻塞、不排隊等重連。
 //     - HAL／堆疊 TX 緩衝滿 → 剩下的片下一拍再送；未送完前新幀回 0（忙，丟）。外殼在 popFrame
 //       前先看 txPending()，避免佇列幀被丟掉、SentFrames 對不上。
 //     - 連線中斷 → 送到一半的幀、收到一半的幀都丟掉並計數，不拼接跨連線的資料。
-//     - ready()＝協定堆疊活著（不是「有連線」）：BLE 沒人連是常態，不能讓 RfDriverCore 因此進 FAULT。
+//     - ready()＝協定堆疊活著（不是「有連線」）：BLE 沒人連是常態，不能讓 LinkDriverCore 因此進 FAULT。
 //       堆疊掛掉（例如 STM32WB55 的 CPU2 無回應，或 ESP-IDF 主機堆疊無回應）才回 false
-//       → readyDeadline_s 後 FAULT（與 LoRa 一致）。
+//       → readyDeadline_s 後 FAULT（與共用核心規則一致）。
 //
 //   安全：BLE 鏈路層加密／配對只是選配，上行指令的真正驗證仍是 UplinkAuth（CRC→防重放→HMAC→白名單），
 //   本層不碰也不繞過。本層不含任何金鑰；若之後啟用配對，配對資料只從 NVS／外部設定載入。
@@ -33,7 +33,7 @@
 
 #include <cstdint>
 
-#include "Components/Wireless/RfDriver/RfDriverCore.hpp"
+#include "Components/Wireless/LinkDriverCore/LinkDriverCore.hpp"
 
 namespace Components {
 
@@ -87,7 +87,7 @@ constexpr uint8_t kBleFragSeqMask = 0x3Fu;
 constexpr uint16_t kBleAttOverhead = 3u;
 constexpr uint16_t kBleAttMtuMin = 23u;
 constexpr uint16_t kBleAttMtuMax = 247u;  //!< 247 → 244 B 資料，剛好塞進 251 B LL PDU（DLE）
-//! 一幀最大長度（與 RfDriverCore 的 m_frameBuf 一致）
+//! 一幀最大長度（與 LinkDriverCore 的 m_frameBuf 一致）
 constexpr uint32_t kBleMaxFrame = 512u;
 
 //! TX 功率範圍（datasheet／TRM；HAL 可視板級限制再夾）
@@ -102,32 +102,30 @@ constexpr int8_t kBleTxPowerMaxWb55_dBm = 6;
 //!   ATT_MTU 一律 23..247。HAL 可視板級限制再夾功率。
 BleRadioConfig clampBleConfig(const BleRadioConfig& in);
 
-//! 同時是 RfDriverCore 的 IRfTxDoneSource：BLE 不用 LoRa 空中時間，最後一片被 HAL 收下才算送完（Issue #60）
-class BleLinkCore final : public IRfBus, public IRfTxDoneSource {
+//! 同時是 LinkDriverCore 的 ILinkTxDoneSource：BLE 不用 LoRa 空中時間，最後一片被 HAL 收下才算送完（Issue #60）
+class BleLinkCore final : public ILinkBus, public ILinkTxDoneSource {
  public:
   explicit BleLinkCore(IBleHal& hal);
 
   void configure(const BleRadioConfig& cfg) { m_cfg = clampBleConfig(cfg); }
   const BleRadioConfig& config() const { return m_cfg; }
 
-  // ---- IRfBus（RfDriverCore 呼叫）
+  // ---- ILinkBus（LinkDriverCore 呼叫）
   bool init() override;
   int32_t writeFrame(const uint8_t* data, uint32_t len) override;
   int32_t readBytes(uint8_t* data, uint32_t maxLen) override;
   bool selftestLoopback() override;
   bool ready() override;
 
-  // ---- IRfTxDoneSource（RfDriverCore 呼叫；BleDriver 外殼用 setTxDoneSource 接上）
+  // ---- ILinkTxDoneSource（LinkDriverCore 呼叫；BleDriver 外殼用 setTxDoneSource 接上）
   //! 最後一片已被 HAL 收下（read-and-clear）
   bool takeTxDone() override;
   //! 送到一半斷線、整幀作廢（read-and-clear）
   bool takeTxAborted() override;
-  //! RfDriverCore 判 TX_TIMEOUT：清掉還沒送完的幀（剩下的片不再送），計 txAbortedOnTimeout
+  //! LinkDriverCore 判 TX_TIMEOUT：清掉還沒送完的幀（剩下的片不再送），計 txAbortedOnTimeout
   void abortTx() override;
-  //! BLE 不套 LoRa 的 255 B／空中時間
-  bool usesLoraAirtime() const override { return false; }
 
-  //! 每拍呼叫一次（BleDriver 外殼在 RfDriverCore.tick 之前呼叫）：
+  //! 每拍呼叫一次（BleDriver 外殼在 LinkDriverCore.tick 之前呼叫）：
   //! 追蹤連線變化、續送未送完的片、收片重組。
   void service();
 
@@ -147,7 +145,7 @@ class BleLinkCore final : public IRfBus, public IRfTxDoneSource {
   uint32_t rxFragErrors() const { return m_rxFragErrors; }
   uint32_t rxOverflowDrops() const { return m_rxOverflowDrops; }
   bool txPending() const { return m_txLen > 0; }
-  //! RfDriverCore 判逾時而放棄的幀數（Issue #60）
+  //! LinkDriverCore 判逾時而放棄的幀數（Issue #60）
   uint32_t txAbortedOnTimeout() const { return m_txAbortedOnTimeout; }
 
  private:
