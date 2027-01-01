@@ -85,7 +85,7 @@ Estimator 墊上對準完成 tilt_rad=0.000000       ← 約開機後 0.6 s（0.
 | tlmSend 頻道輸入（tlmIn）、`comQueue.comIn[0]` ← P0 事件來源 | tlmSend 還沒有 tlmIn 埠；P0 事件來源（flightMode／uplinkAuth…）還沒有輸出埠 |
 | 上行 `uplinkAuth` 中止回呼 → `flightMode` | `linkDriver.dataOut → uplinkAuth.dataIn` 已接線；`onAbort` 接進 `FlightMode` 待後續整合 |
 | `sdLogger` | 紀錄組後續接入 |
-| `gnssDriver.fixOut[0]`、`gnssDriver.fixOut[1]` | 皆未接線：`tlmSend` 尚無 GNSS 輸入（Issue #87），DsMcu 尚無 `sdLogger` |
+| `gnssDriver.fixOut[0]`、`gnssDriver.fixOut[1]` | DsMcu 的 `tlmSend` 已有 `gnssIn` 埠，但 `gnssDriver.fixOut[0]`／`[1]` 在 DsMcu 都還沒接；接到遙測屬於 Issue #87 凍結範圍，要等 Edward 另外核准。DsMcu 尚無 `sdLogger` |
 | GNSS 實機部署 | 已有 ESP32-S3 UART1 程式，尚未實機驗證；MCU 的 ESP32 平台部署尚未完成 |
 
 ## GNSS（ESP32-S3）
