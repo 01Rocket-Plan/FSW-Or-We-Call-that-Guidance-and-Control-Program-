@@ -97,7 +97,7 @@ void Esp32CamSimDevice::pushFrame(bool selftest) {
 
 void Esp32CamSimDevice::advance() {
   m_tickCounter++;
-  if (m_fault == Esp32CamSimFault::SILENT) {
+  if (m_fault == Esp32CamSimFault::SILENT || !m_framesEnabled) {
     return;
   }
   if (m_capturing && m_fault != Esp32CamSimFault::NO_FRAMES && (m_tickCounter % kSimFrameIntervalTicks) == 0) {
@@ -119,7 +119,7 @@ uint32_t Esp32CamSimDevice::send(const uint8_t* buf, uint32_t len) {
       pushInfo();
       uint8_t pong = kRspPong;
       push(&pong, 1);
-      if (m_fault != Esp32CamSimFault::NO_FRAMES) {
+      if (m_fault != Esp32CamSimFault::NO_FRAMES && m_framesEnabled) {
         pushFrame(true);
       }
     } else if (c == kCmdCapStart) {

@@ -148,7 +148,7 @@ US 送 FM  │ 300 ms 內收到 DS 脈衝       │ 同左（US 釋放時看得�
     - **清除規則**：重開原因不是異常（POWER_ON／SOFTWARE／UNKNOWN）時，若 `dsLiftoffLatched` 為 true 就把它清為 false，並維持 Phase 1（主機測試 CP-BI-21）。也就是整機斷電再上電、或軟體重開會清除；異常重開不清除。沒有另外的架上清除指令。
     - **限制（照實註明）**：DS 在飛行中**完全掉電**後再上電是 POWER_ON，會清除標記並回到 Phase 1，這時 US 仍可能看到斷線；掉電期間 DS 本來就放開線路，這段無法靠標記補救。標記寫入失敗時下一拍重試並發 `DsLiftoffFlagWriteFail`；若在寫入成功前就重開，標記不存在，會回到 Phase 1。
     - **後端限制**：NvFlags 的 ESP32 NVS 後端尚未實測（見 `Components/Power/NvFlags/README.md`）。目前 DsMcu 實際使用的是 `RamNvStore`（RAM 儲存），SIL／主機測試亦同，程序結束就消失，所以 SIL 無法跨重開保留標記；主機測試以同一個 RAM 儲存重新建立 NvFlagsCore 模擬保留。實機要等 NVS 後端接上並實測後，這個恢復才會跨重開生效。
-- **生效條件（點火聯鎖尚未生效）**：本 PR 只完成兩端驅動、協議核心與 `UmbilicalLinkCore` 的 ready 門檻。**在 `UmbilicalLink` 的 F´ 外殼放進 DsMcu 拓樸，而且 `dsBreakwire.usGoOut → umbilicalLink.usGoIn` 接上之前，上級 NO-GO 不會撤掉 `RocketStatus.ready`，點火聯鎖不生效**；這段接線由無線組（Viktor）負責。`UmbilicalLink` 外殼完成前，`dsBreakwire.usGoOut` 沒有接收端。
+- **生效條件（點火聯鎖尚未生效）**：本 PR 只完成兩端驅動、協議核心與 `UmbilicalLinkCore` 的 ready 門檻。**在 `UmbilicalLink` 的 F´ 外殼放進 DsMcu 拓樸，而且 `dsBreakwire.usGoOut → umbilicalLink.usGoIn` 接上之前，上級 NO-GO 不會撤掉 `RocketStatus.ready`，點火聯鎖不生效**；這段接線由無線組（Viktor）負責。`UmbilicalLink` 外殼已放入 DsMcu 拓樸，但這條線尚未接上，`dsBreakwire.usGoOut` 目前仍沒有接收端。
 - **`UmbilicalLinkCore` 修改內容（無線組檔案，最小修改）**：`UmbilicalLink.fpp` 新增輸入埠 `usGoIn: RocketTypes.UsInterlockPort` 與參數 `usGoMaxAge_s`（預設 0.5 s）；`UmbilicalLinkCore` 新增 `setUsInterlockGo(go, now_s)` 與三個成員（`m_usGo`、`m_usGoAt_s`、`m_haveUsGo`）；`computeReady()` 在原本的 BIT 檢查之後、模式檢查之前加上上級互鎖門檻。原本的 BIT、模式判斷與送幀邏輯不變。新增參數 `requireUsInterlock`（預設 `false`）：`false` 且從未呼叫 `setUsInterlockGo()` → 沿用原本的 ready 判斷，不套互鎖門檻；一旦呼叫過 `setUsInterlockGo()` → 檢查 `usGo` 與 `usGoMaxAge_s`；`requireUsInterlock = true` 時，從未收到結論就視為 NO-GO（fail-safe）。**外殼接上 `usGoIn` 時應把 `requireUsInterlock` 設為 `true`**，否則外殼漏送結論時不會擋住發射。
 - **Base ID**：`0x1480` 在 UsMcu 由 `usBreakwire`（`Mcu.BreakwireDriver`）使用，在 DsMcu 由 `dsBreakwire`（`Mcu.DsBreakwireDriver`）使用。F´ 的 Base ID 是每個部署各自一份，兩個部署不會衝突。
 - **合併依賴警告（環境感測組 `UsMpu6050`）**：`UsMpu6050` 目前在靜置時只要連續 `stuckN`（預設 50 筆）讀值相同就會進 `FAULT_STUCK` 停送樣本，進而觸發 `UsMpuNoGo`。**點火聯鎖生效後，`UsMpuNoGo` 會真的撤掉 `RocketStatus.ready` 擋住每一次發射**，因此實箭發射前**必須等環境感測組（Farhad）修好 `UsMpu6050` 靜置 `FAULT_STUCK` 誤判**。
@@ -164,7 +164,7 @@ US 送 FM  │ 300 ms 內收到 DS 脈衝       │ 同左（US 釋放時看得�
 - 上級在飛行中重開機（RAM 清空、`t_liftoff_s` 回到 `-1`，滑行段加速度近 0 不會重新閂鎖）。
 
 因此規定：**只要尚未閂鎖離台（`t_liftoff_s < 0`），或開機時斷線已經是斷的（從開機起未見過連著即完成去彈跳）**，一律退回舊做法：斷線去彈跳完成後**直接進 `US_COAST` 開始 `t_chute_us_s`（1.5 s）開傘讀秒**。`us_bw_broken_at_boot` 一旦設為 true 就不會清除（直到重開機）。
-- **取捨（照實註明）**：在發射台上尚未離台時，如果不小心把斷線扯斷超過 20 ms，退回做法會啟動 1.5 s 讀秒並開傘（19 ms 以內的短暫抖動仍會被去彈跳濾掉）。這是為了讓飛行中 MPU 失效或重開機時，偵測到去彈跳後的斷線仍能開傘而接受的取捨；若未閂鎖離台且斷線一直讀到連著，上級的開傘邏輯不會開傘；發射台上 MPU 故障由自檢＋單線開汲極點火聯鎖擋下（撤掉臍帶 `RocketStatus.ready`；須待 `UmbilicalLink` 外殼與接線完成才生效），滑行段重開機則是已知剩餘風險（見下方「未閂鎖離台且斷線一直連著」）。
+- **取捨（照實註明）**：在發射台上尚未離台時，如果不小心把斷線扯斷超過 20 ms，退回做法會啟動 1.5 s 讀秒並開傘（19 ms 以內的短暫抖動仍會被去彈跳濾掉）。這是為了讓飛行中 MPU 失效或重開機時，偵測到去彈跳後的斷線仍能開傘而接受的取捨；若未閂鎖離台且斷線一直讀到連著，上級的開傘邏輯不會開傘；發射台上 MPU 故障由自檢＋單線開汲極點火聯鎖擋下（撤掉臍帶 `RocketStatus.ready`；DsMcu 已有 `UmbilicalLink` 外殼，但須待 `dsBreakwire.usGoOut → umbilicalLink.usGoIn` 接上才生效），滑行段重開機則是已知剩餘風險（見下方「未閂鎖離台且斷線一直連著」）。
 
 #### 時間軸（已閂鎖離台且開機時斷線連著；全由 `t_liftoff_s` 起算，`T_lock < T_Lock1 < T_Lock2`）
 
@@ -216,7 +216,7 @@ US 送 FM  │ 300 ms 內收到 DS 脈衝       │ 同左（US 釋放時看得�
   - `a_us_mpu_pad_tol_mps2`＝5.0 m/s²：沿用既有 `a_liftoff_mps2`（5.0）。靜置時偏離 1 g 不到離台門檻的都算合理；靜置讀到 0 或接近 0 會被判不合理。
   - 四個時間窗都是 1.00 s（1000 ms）：大於 `UsMpu6050` 開機自測所需時間（`selftestSamples` 預設 10 筆，100 Hz），也大於外殼 50 ms 的過期判定與 20 ms 去彈跳，避免開機或瞬間擾動誤報。
 - **已知限制（UsMpu6050 既有行為）**：`UsMpu6050` 在讀值連續 `stuckN`（預設 50）筆完全相同時會進 `FAULT_STUCK`，之後不再送有效樣本。SIL 預設的靜置讀值完全不變，所以約 0.5 s 後會 FAULT、樣本停送，再過 50 ms 外殼標為過期，持續滿 1.00 s 後會報 MPU NO-GO。實機靜置時若讀值也完全不變，同樣會發生。本次沒有改 `UsMpu6050`，需要環境感測組確認靜置 stuck 判定是否適用。
-- **發射許可在哪裡**：實際的發射互鎖在發射架控制器（PadMcu，無線組）。發射架看的是下級 DsMcu 經臍帶送的 `RocketStatus.ready`；UsMcu 沒有臍帶。本分支讓上級 NO-GO 時停止 GPIO21 心跳方波，DsMcu 逾 300 ms 判定 NO-GO 後撤掉臍帶 `RocketStatus.ready`，PadMcu 就不點火；**但要等 `UmbilicalLink` F´ 外殼放進 DsMcu 拓樸、且 `dsBreakwire.usGoOut → umbilicalLink.usGoIn` 接上（無線組 Viktor）之後才生效**。在那之前，NO-GO 只透過上述 F´ 事件送到地面站，要禁止發射需要地面站或發射架配合。PadMcu 程式沒有修改；無線組 `UmbilicalLink` 只加了 `usGoIn` 埠、`usGoMaxAge_s` 參數與 `computeReady()` 的 fail-safe 門檻。
+- **發射許可在哪裡**：實際的發射互鎖在發射架控制器（PadMcu，無線組）。發射架看的是下級 DsMcu 經臍帶送的 `RocketStatus.ready`；UsMcu 沒有臍帶。本分支讓上級 NO-GO 時停止 GPIO21 心跳方波，DsMcu 逾 300 ms 判定 NO-GO 後撤掉臍帶 `RocketStatus.ready`，PadMcu 就不點火；**`UmbilicalLink` F´ 外殼已放進 DsMcu 拓樸，但要等 `dsBreakwire.usGoOut → umbilicalLink.usGoIn` 接上（無線組 Viktor）之後才生效**。在那之前，NO-GO 只透過上述 F´ 事件送到地面站，要禁止發射需要地面站或發射架配合。PadMcu 程式沒有修改；無線組 `UmbilicalLink` 只加了 `usGoIn` 埠、`usGoMaxAge_s` 參數與 `computeReady()` 的 fail-safe 門檻。
 
 ## 問題表（給硬體）
 

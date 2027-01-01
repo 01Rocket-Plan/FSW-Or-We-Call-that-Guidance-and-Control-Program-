@@ -19,4 +19,17 @@
   - ready 為 false 時 PadMcu 拒絕 ARM 或中止倒數（PadMcu 邏輯不需修改）。
 - **外殼接上 `usGoIn` 時，請把 `requireUsInterlock` 設為 `true`**；維持 `false` 時，外殼若沒送結論，互鎖不會擋住發射。
 - 修改範圍只有上述埠、參數、`setUsInterlockGo()` 與 `computeReady()` 的三行門檻；BIT、模式判斷與送幀邏輯不變。
-- **生效條件**：`UmbilicalLink` F´ 外殼尚未完成。外殼放進 DsMcu 拓樸並把 `dsBreakwire.usGoOut → umbilicalLink.usGoIn` 接上（無線組 Viktor 負責）之前，點火聯鎖不生效。外殼須每拍呼叫 `setUsInterlockGo()`，並把 `requireUsInterlock` 設為 `true`。
+- **生效條件**：`UmbilicalLink` F´ 外殼已放進 DsMcu 拓樸，`usGoIn_handler` 會把收到的結論傳給 `setUsInterlockGo()`。目前 `dsBreakwire.usGoOut → umbilicalLink.usGoIn` 尚未接線（無線組 Viktor 負責），點火聯鎖不生效。接線時須把 `requireUsInterlock` 設為 `true`。
+
+## F´ 外殼與 DsMcu 拓樸接入（#37-3）
+- 已實作 `UmbilicalLink.hpp`／`UmbilicalLink.cpp`（零堆積配置、繼承 `UmbilicalLinkComponentBase` 與 `PadLink::IUmbilicalUart`），並在 `Deployments/DsMcu` 實例化為 `umbilicalLink`（Base ID `0x8500`）。
+- **已接線（`DsMcu`）**：
+  - `rg100Hz.RateGroupMemberOut[5] -> umbilicalLink.schedIn`（內部依 `period_s` 預設 `0.1 s` 節流為 10 Hz）
+  - `flightMode.modeOut[4] -> umbilicalLink.modeIn`（`modeOut[3]` 已接 `dsBreakwire.modeIn`）
+  - 標準時間／參數／遙測／事件／指令連線由拓樸樣板自動接入
+- **刻意未接線與安全語意（fail-safe）**：
+  - `umbilicalLink.padStatusOut -> flightMode.padStatusIn`（FM-03）：本 PR 只留註解 TODO。接進 FlightMode 輸入，另開 PR，須 Edward 明確同意並本人合併。目前 `flightMode.padStatusIn` 未接，FlightMode 維持原本的預設值。
+  - `usGoIn`：外殼已實作 `usGoIn_handler`，並會載入 `usGoMaxAge_s` 參數；`DsMcu` 拓樸尚未接上 `dsBreakwire.usGoOut -> umbilicalLink.usGoIn`。
+  - `bitIn`：BIT 彙整來源尚未接線；未收到 BIT 時 `computeReady()` 恆回傳 `false`，不會使點火條件比現況更寬鬆。
+  - `uartOut`／`uartIn`：依 `docs/hardware/PINMAP.md`，DsMcu 臍帶 UART2（GPIO47／48）標為預留 TBD、延後處理；未接 UART 時寫入回傳 `0`（僅計 `WriteFailures`、不報錯），`padLinkOk` 恆為 `false`。本 PR 沒有接任何線到 FlightMode 的輸入，不改變現有飛行模式行為。
+- 接上 `dsBreakwire.usGoOut -> umbilicalLink.usGoIn` 時，外殼要把 `UmbilicalLinkParams` 的 `requireUsInterlock` 設成 `true`；目前此線未接，`requireUsInterlock` 維持預設 `false`。

@@ -28,8 +28,9 @@ module UsCam {
   instance comDriver: Drv.TcpClient base id 0x0800
 
   # ---------------------------------------------------------------- 相機組
-  @ 上級相機 OV7670（SIL：暫存器／幀模擬）。真機換成 Components.Ov7670Driver（0x7100）
-  instance usCam: Components.Ov7670DriverSim base id 0x7180
+  @ 上級相機 XIAO ESP32S3（SIL：Esp32CamSimDevice），與下級共用 Components/Camera/DsCam。
+  @ 真機換成 Components.Esp32Cam，base id 0x7100。角色 US_CAM 由 UsCamTopology.cpp 的 configureIdentity() 設定。
+  instance usCam: Components.Esp32CamSim base id 0x7180
 
   # ---------------------------------------------------------------- 紀錄組
   @ 相機板本機 SD（SIL：SdCardSimDevice）

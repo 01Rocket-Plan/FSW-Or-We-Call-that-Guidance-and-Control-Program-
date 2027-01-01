@@ -104,7 +104,7 @@ class FramerCore {
   static uint32_t crc32(const uint8_t* data, size_t len);
 
  private:
-  size_t m_frameMax = 255;  // LoRa Ra-02 / Semtech SX1278: max payload 255 B (8-bit RegPayloadLength)
+  size_t m_frameMax = 255;  // 預設單幀上限 255 B（載體中性，可由參數調整）
   IFramerEvents* m_events = nullptr;
   void emitError(FramerError e, uint32_t detail);
 };

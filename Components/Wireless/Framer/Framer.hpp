@@ -3,7 +3,7 @@
 // \brief  framer F´ 外殼（passive）。組幀全在 FramerCore；本檔解 LogicalPacket、轉發 framedOut。
 //
 // comIn：comQueue 送來的 LogicalPacket（Components/Wireless/Ports/LogicalPacket.hpp）。
-// framedOut：§2 空中幀 → rfDriver.dataIn。下游在呼叫內同步複製（全鏈被動），所以用元件內暫存，
+// framedOut：§2 空中幀 → linkDriver.dataIn。下游在呼叫內同步複製（全鏈被動），所以用元件內暫存，
 // bufferAllocate／bufferDeallocate 目前不接（之後改非同步再接 bufferManager）。
 // ======================================================================
 #ifndef COMPONENTS_WIRELESS_FRAMER_HPP
@@ -19,7 +19,7 @@ class Framer final : public FramerComponentBase, private IFramerEvents {
   explicit Framer(const char* compName);
   ~Framer() override = default;
 
-  //! 幀暫存大小（SX1278 單包上限 255 B；frameMax_B 設更大時 Core 回 BUFFER_TOO_SMALL）
+  //! 幀暫存大小（預設單幀上限 255 B；frameMax_B 設更大時 Core 回 BUFFER_TOO_SMALL）
   static constexpr U32 kFrameBufBytes = 255;
   //! 自訂錯誤碼（FramerCore 的 FramerError 用 1..4）：輸入不是合法 LogicalPacket
   static constexpr U8 kErrBadLogicalPacket = 100;

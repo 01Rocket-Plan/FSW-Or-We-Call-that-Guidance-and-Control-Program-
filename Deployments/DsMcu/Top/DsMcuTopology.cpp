@@ -4,7 +4,8 @@
 // ======================================================================
 #include "Deployments/DsMcu/Top/DsMcuTopologyAc.hpp"
 #include "Components/MCU/Platform/Esp32S3Pins.hpp"  // M1：ESP32-S3 腳位表（本部署選 DsMcu）
-#include "Fw/Logger/Logger.hpp"
+#include <Components/Gnss/GnssDriver/GnssPins.hpp>
+#include <Fw/Logger/Logger.hpp>
 
 namespace DsMcu {
 
@@ -41,6 +42,11 @@ class DsRecoveryHooks final : public Mcu::IRecoveryHooks {
 DsRecoveryHooks recoveryHooks;
 
 void configureTopology() {
+  // ESP32-S3：DsMcu GNSS 使用 UART1，GPIO17 TX、GPIO18 RX（docs/hardware/PINMAP.md）。
+  // Linux SIL 不開硬體。初始化失敗時 GNSS 驅動會進 FAULT，其餘系統照常啟動。
+  if (!gnssDriver.configureHardware(Gnss::kDsMcuUart)) {
+    Fw::Logger::log("DsMcu gnssDriver UART1 init failed\n");
+  }
   rateGroupDriver.configure(rateGroupDivisorsSet);
   rg1kHz.configure(rg1kHzContext);
   rg100Hz.configure(rg100HzContext);

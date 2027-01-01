@@ -90,8 +90,13 @@ void GnssDriverSim::SIM_SET_HDOP_BIAS_cmdHandler(FwOpcodeType opCode, U32 cmdSeq
 void GnssDriverSim::onFix(const Gnss::GnssFix& f) {
   m_lastDataAge = f.dataAge_s;
   this->tlmWrite_FixSeq(f.seq);
-  if (!this->isConnected_fixOut_OutputPort(0)) return;
-  this->fixOut_out(0, Gnss::toFpp(f));
+  // 與真驅動相同：[0] 預留給遙測，[1] 預留給紀錄；同一筆定位只送給已接線的埠。
+  const RocketTypes::GnssFix out = Gnss::toFpp(f);
+  for (FwIndexType i = 0; i < 2; ++i) {
+    if (this->isConnected_fixOut_OutputPort(i)) {
+      this->fixOut_out(i, out);
+    }
+  }
 }
 
 void GnssDriverSim::onStateChange(Gnss::DrvState from, Gnss::DrvState to) {

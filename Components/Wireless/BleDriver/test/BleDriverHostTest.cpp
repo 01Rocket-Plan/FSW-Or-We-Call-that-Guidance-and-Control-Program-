@@ -1,10 +1,10 @@
-// BleDriverHostTest：RfDriverCore（原封不動）＋BleLinkCore＋BleHalSim。
+// BleDriverHostTest：LinkDriverCore（原封不動）＋BleLinkCore＋BleHalSim。
 // 驗證：握手、沒連線不 FAULT、切片／重組、TX 回壓不丟幀、斷線中途、上行重組、堆疊故障、
 //       依硬體型號夾功率、ESP32 LE_2M 回退、pollRx 夾住逾限 n、RX overflow。
 #include "Components/Wireless/BleDriver/BleLinkCore.hpp"
 #include "Components/Wireless/BleDriverSim/BleHalSim.hpp"
 #include "Components/Wireless/Framer/FramerCore.hpp"
-#include "Components/Wireless/RfDriver/RfDriverCore.hpp"
+#include "Components/Wireless/LinkDriverCore/LinkDriverCore.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -24,25 +24,25 @@ int g_fail = 0;
     }                                                                    \
   } while (0)
 
-class Sink : public IRfSink {
+class Sink : public ILinkSink {
  public:
   void onStateChange(DrvState, DrvState to) override { states.push_back(to); }
-  void onEvent(RfEvent ev, uint32_t) override { events.push_back(ev); }
+  void onEvent(LinkEvent ev, uint32_t) override { events.push_back(ev); }
   void onUplink(const uint8_t* d, uint32_t n) override { uplink.insert(uplink.end(), d, d + n); }
   void onComStatus(bool r) override { comReady = r; }
-  bool has(RfEvent e) const {
-    for (RfEvent x : events)
+  bool has(LinkEvent e) const {
+    for (LinkEvent x : events)
       if (x == e) return true;
     return false;
   }
   std::vector<DrvState> states;
-  std::vector<RfEvent> events;
+  std::vector<LinkEvent> events;
   std::vector<uint8_t> uplink;
   bool comReady = false;
 };
 
 // 對齊 BleDriver::popFrame：鏈路仍在送上一幀時不要出佇列
-class Txq : public IRfTxQueue {
+class Txq : public ILinkTxQueue {
  public:
   BleLinkCore* link = nullptr;
   uint32_t popFrame(uint8_t* buf, uint32_t maxLen) override {
@@ -68,13 +68,13 @@ struct Rig {
   BleLinkCore link{hal};
   Sink sink;
   Txq txq;
-  RfDriverCore drv{link, sink, txq};
+  LinkDriverCore drv{link, sink, txq};
   double t = 0.0;
   explicit Rig(const BleRadioConfig& c = BleRadioConfig{}) {
     txq.link = &link;
     link.configure(c);
-    drv.setTxDoneSource(&link);  // 同 BleDriver 外殼：BLE 不用 LoRa 空中時間（Issue #60）
-    drv.configure(RfParams{});
+    drv.setTxDoneSource(&link);  // 同 BleDriver 外殼：由 BleLinkCore 回報 TX 完成
+    drv.configure(LinkParams{});
     drv.start();
   }
   // 外殼每拍的順序：sim 前進 → link.service() → drv.tick()
@@ -250,7 +250,7 @@ void test_tx_busy_does_not_drop_or_overcount() {
 }
 
 void test_tx_done_timeout_and_big_frame() {
-  // BLE 不套 LoRa 255 B 上限：400 B 照送（MTU 247 → 2 片）
+  // BLE 不受 255 B 限制：400 B 照送（MTU 247 → 2 片）
   {
     Rig r;
     r.hal.setLinkUp(true);
@@ -261,7 +261,6 @@ void test_tx_done_timeout_and_big_frame() {
     CHECK(r.hal.peerFrames() == 1u);
     CHECK(equalLast(r.hal, f));
     CHECK(r.drv.sentFrames() == 1u);
-    CHECK(r.drv.lastTxAirtimeUs() == 0u);  // 沒有用 LoRa 空中時間
   }
   // txTimeout_s＝預期送完（BLE 為 0）之後再等的秒數：傳輸層一直不收 → 送出後 1 s 逾時
   {
@@ -275,11 +274,11 @@ void test_tx_done_timeout_and_big_frame() {
     CHECK(r.drv.txInFlight());
     r.step(2);    // 超過 1.0 s
     CHECK(r.drv.txTimeoutCount() == 1u);
-    CHECK(r.sink.has(RfEvent::TX_TIMEOUT));
+    CHECK(r.sink.has(LinkEvent::TX_TIMEOUT));
   }
 }
 
-// Issue #60 合併前必修：RfDriverCore 判 TX_TIMEOUT 時要通知傳輸層放棄未送完的幀，
+// Issue #60 合併前必修：LinkDriverCore 判 TX_TIMEOUT 時要通知傳輸層放棄未送完的幀，
 // 否則 BleLinkCore 一直 txPending()、popFrame 永遠被擋，連續逾時到不了 FAULT。
 void test_tx_timeout_clears_frame_and_faults() {
   Rig r;
@@ -301,7 +300,7 @@ void test_tx_timeout_clears_frame_and_faults() {
   CHECK(r.drv.txTimeoutCount() == 3u);
   CHECK(r.link.txAbortedOnTimeout() == 3u);
   CHECK(r.drv.state() == DrvState::FAULT);
-  CHECK(r.sink.has(RfEvent::TX_TIMEOUT));
+  CHECK(r.sink.has(LinkEvent::TX_TIMEOUT));
   CHECK(!r.link.txPending());  // FAULT 時也不留半幀
   CHECK(r.hal.peerFrames() == 0u);
   CHECK(r.link.linkUp());      // 連線一直都在：是逾時造成 FAULT，不是斷線
@@ -328,7 +327,7 @@ void test_link_loss_mid_frame_and_reconnect() {
   CHECK(r.drv.sentFrames() == 0u);
   CHECK(r.drv.txDroppedCount() == 1u);
   CHECK(r.drv.txTimeoutCount() == 0u);
-  CHECK(r.sink.has(RfEvent::TX_FAIL));
+  CHECK(r.sink.has(LinkEvent::TX_FAIL));
   // 重連後新幀正常
   r.hal.setTxSlotsPerTick(8);
   r.hal.setLinkUp(true);
@@ -416,14 +415,14 @@ void test_stack_faults() {
     r.hal.setFault(BleSimFault::SELFTEST_FAIL);
     r.step(10);
     CHECK(r.drv.state() == DrvState::FAULT);
-    CHECK(r.sink.has(RfEvent::SELFTEST_FAIL));
+    CHECK(r.sink.has(LinkEvent::SELFTEST_FAIL));
   }
   {
     Rig r;
     r.hal.setLinkUp(true);
     r.step(5);
     CHECK(r.drv.state() == DrvState::READY);
-    r.hal.setFault(BleSimFault::STACK_DEAD);  // 堆疊當掉 → readyDeadline_s 後 FAULT（與 LoRa 一致）
+    r.hal.setFault(BleSimFault::STACK_DEAD);  // 堆疊當掉 → readyDeadline_s 後 FAULT（與共用核心一致）
     r.step(100);
     CHECK(r.drv.state() == DrvState::READY);
     r.step(500);

@@ -46,7 +46,7 @@ uint16_t BleLinkCore::fragPayload() const {
 }
 
 bool BleLinkCore::init() {
-  // 重新 INIT（RfDriverCore FAULT 後由外殼 start() 再來）也要清乾淨
+  // 重新 INIT（LinkDriverCore FAULT 後由外殼 start() 再來）也要清乾淨
   m_txLen = 0;
   m_txOff = 0;
   m_txDoneFlag = false;
@@ -79,7 +79,7 @@ void BleLinkCore::onLinkChange(bool up) {
   ++m_linkDownCount;
   if (m_txLen > 0) {
     ++m_txAbortedOnLinkLoss;  // 送一半的幀不跨連線續送
-    m_txAbortedFlag = true;   // 告訴 RfDriverCore：這幀丟了，不用等逾時
+    m_txAbortedFlag = true;   // 告訴 LinkDriverCore：這幀丟了，不用等逾時
     m_txLen = 0;
     m_txOff = 0;
   }

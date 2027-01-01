@@ -9,7 +9,21 @@
 namespace Components {
 
 TlmSend::TlmSend(const char* compName)
-    : TlmSendComponentBase(compName), m_core(), m_paramsLoaded(false), m_runCount(0), m_pktsSent(0), m_tlmDiv(0), m_pktBuf{} {
+    : TlmSendComponentBase(compName),
+      m_core(),
+      m_paramsLoaded(false),
+      m_runCount(0),
+      m_pktsSent(0),
+      m_tlmDiv(0),
+      m_defaultRateP1(0),
+      m_defaultRateP2(0),
+      m_defaultRateP3(100),
+      m_defaultRateP4(200),
+      m_defaultRateCore(20),
+      m_defaultRateGps(100),
+      m_lastGps{},
+      m_haveGps(false),
+      m_pktBuf{} {
   m_core.setTimeSource(this);
   m_core.setSink(this);
   m_core.setProvider(this);
@@ -36,14 +50,43 @@ void TlmSend::parametersLoaded() {
   loadParams();
 }
 
+void TlmSend::setSource(TlmSource src) { m_core.setSource(src); }
+
+TlmSource TlmSend::source() const { return m_core.source(); }
+
+void TlmSend::setDefaultRateDiv(U16 apid, U32 rateDiv) {
+  switch (apid) {
+    case kApidP1: m_defaultRateP1 = rateDiv; break;
+    case kApidP2: m_defaultRateP2 = rateDiv; break;
+    case kApidP3: m_defaultRateP3 = rateDiv; break;
+    case kApidP4: m_defaultRateP4 = rateDiv; break;
+    case kApidCorePack: m_defaultRateCore = rateDiv; break;
+    case kApidGps: m_defaultRateGps = rateDiv; break;
+    default: break;
+  }
+  (void)m_core.setRateDiv(apid, rateDiv);
+}
+
 void TlmSend::loadParams() {
   Fw::ParamValid v;
-  (void)m_core.setRateDiv(kApidP1, this->paramGet_APID_RATE_DIV_P1(v));
-  (void)m_core.setRateDiv(kApidP2, this->paramGet_APID_RATE_DIV_P2(v));
-  (void)m_core.setRateDiv(kApidP3, this->paramGet_APID_RATE_DIV_P3(v));
-  (void)m_core.setRateDiv(kApidP4, this->paramGet_APID_RATE_DIV_P4(v));
-  (void)m_core.setRateDiv(kApidCorePack, this->paramGet_APID_RATE_DIV_CORE(v));
-  (void)m_core.setRateDiv(kApidGps, this->paramGet_APID_RATE_DIV_GPS(v));
+  const U32 p1 = this->paramGet_APID_RATE_DIV_P1(v);
+  (void)m_core.setRateDiv(kApidP1, (v == Fw::ParamValid::VALID) ? p1 : m_defaultRateP1);
+  const U32 p2 = this->paramGet_APID_RATE_DIV_P2(v);
+  (void)m_core.setRateDiv(kApidP2, (v == Fw::ParamValid::VALID) ? p2 : m_defaultRateP2);
+  const U32 p3 = this->paramGet_APID_RATE_DIV_P3(v);
+  (void)m_core.setRateDiv(kApidP3, (v == Fw::ParamValid::VALID) ? p3 : m_defaultRateP3);
+  const U32 p4 = this->paramGet_APID_RATE_DIV_P4(v);
+  (void)m_core.setRateDiv(kApidP4, (v == Fw::ParamValid::VALID) ? p4 : m_defaultRateP4);
+  const U32 core = this->paramGet_APID_RATE_DIV_CORE(v);
+  (void)m_core.setRateDiv(kApidCorePack, (v == Fw::ParamValid::VALID) ? core : m_defaultRateCore);
+  const U32 gps = this->paramGet_APID_RATE_DIV_GPS(v);
+  (void)m_core.setRateDiv(kApidGps, (v == Fw::ParamValid::VALID) ? gps : m_defaultRateGps);
+}
+
+void TlmSend::gnssIn_handler(FwIndexType, const RocketTypes::GnssFix& fix) {
+  m_lastGps = GpsPack::fromRadAndMeters(fix.get_lat_rad(), fix.get_lon_rad(), fix.get_altMsl_m(),
+                                        static_cast<uint8_t>(fix.get_fixType()), fix.get_numSats(), fix.get_hdop());
+  m_haveGps = true;
 }
 
 void TlmSend::run_handler(FwIndexType, U32) {
@@ -92,7 +135,7 @@ uint16_t TlmSend::sample(uint16_t apid, uint8_t* buf, uint16_t cap) {
     return static_cast<uint16_t>(CorePack::encode(p, buf, cap));
   }
   if (apid == kApidGps) {
-    GpsPack::Pack p{};
+    const GpsPack::Pack p = m_haveGps ? m_lastGps : GpsPack::Pack{};
     return static_cast<uint16_t>(GpsPack::encode(p, buf, cap));
   }
   // 其他頻道（P1..P4 佔位）：4 B 佔位酬載＝tlmSend run 計數（大端）

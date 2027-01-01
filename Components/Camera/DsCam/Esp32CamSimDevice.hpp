@@ -1,4 +1,4 @@
-// Esp32CamSimDevice：ESP32-CAM ICamLink 模擬（給 host 測試）
+// Esp32CamSimDevice：XIAO ESP32S3 相機的 ICamLink 模擬（給 host 測試；原為 ESP32-CAM）
 // 以位元組隊列回應握手與幀通知；可注入故障。影像像素不經此鏈路。
 // 完整錄影 → ILocalSdStore；地面預覽 → IGroundPreviewLink。
 #ifndef COMPONENTS_CAMERA_DSCAM_ESP32CAMSIMDEVICE_HPP
@@ -11,6 +11,7 @@
 #include "Components/Camera/CamTypes/CamRoleEnumAc.hpp"
 #include "Components/Camera/CamTypes/CamStateEnumAc.hpp"
 #include "Components/Camera/CamTypes/CamStatusSerializableAc.hpp"
+#include "Components/Camera/DsCam/CamSensorDetect.hpp"
 #include "Components/Camera/DsCam/CamTiming.hpp"
 #include "Components/Camera/DsCam/Esp32CamFrame.hpp"
 #include "Components/Camera/DsCam/ICamLink.hpp"
@@ -28,7 +29,7 @@ enum class Esp32CamSimFault : uint8_t {
   WRONG_ROLE = 4
 };
 
-class Esp32CamSimDevice : public ICamLink {
+class Esp32CamSimDevice : public ICamLink, public ICamSensorProbe {
  public:
   //! Sim 每 5 個 advance() 出一幀；Esp32CamSim 在 sched100Hz 呼叫 advance() → 一個 tick 10 ms
   static constexpr uint32_t kSimTickUs = 10000;
@@ -43,6 +44,12 @@ class Esp32CamSimDevice : public ICamLink {
   Esp32CamSimDevice();
 
   void configure(CamModel model, CamRole role);
+  //! 模擬 Sense 板上的感測器 PID（預設 OV2640 的 0x26）。可設成 OV3660 的 0x3660 或其他值（模擬不認得的感測器）。
+  void setSensorPid(uint16_t pid) { m_sensorPid = pid; }
+  uint16_t readSensorPid() override { return m_sensorPid; }
+  //! SIM_SET_FRAME（自舊 OV7670 Sim 移入）：false 時不再推出任何幀通知（自檢幀與錄影幀都不推）
+  void setFramesEnabled(bool en) { m_framesEnabled = en; }
+  bool framesEnabled() const { return m_framesEnabled; }
   void setFault(Esp32CamSimFault f) { m_fault = f; }
   void setLocalSd(ILocalSdStore* sd) { m_sd = sd; }
   void setPreviewLink(IGroundPreviewLink* preview) { m_preview = preview; }
@@ -63,7 +70,9 @@ class Esp32CamSimDevice : public ICamLink {
   void pushInfo();
   void pushFrame(bool selftest);
 
-  CamModel m_model = CamModel::ESP32_CAM;
+  CamModel m_model = CamModel::XIAO_ESP32S3;
+  uint16_t m_sensorPid = CamSensorDetect::kOv2640Pid;
+  bool m_framesEnabled = true;
   CamRole m_role = CamRole::DS_CAM;
   Esp32CamSimFault m_fault = Esp32CamSimFault::NONE;
   ILocalSdStore* m_sd = nullptr;

@@ -1,6 +1,6 @@
 // ======================================================================
 // \title  Framer.cpp
-// \brief  framer F´ 外殼：LogicalPacket → FramerCore.build → framedOut（rfDriver.dataIn）。
+// \brief  framer F´ 外殼：LogicalPacket → FramerCore.build → framedOut（linkDriver.dataIn）。
 // ======================================================================
 #include "Components/Wireless/Framer/Framer.hpp"
 

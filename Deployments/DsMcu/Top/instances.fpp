@@ -61,7 +61,7 @@ module DsMcu {
   instance framer: Components.Framer base id 0x8100
   @ P0..P4 下行優先佇列（guarded comIn）
   instance comQueue: Components.ComQueue base id 0x8200
-  # 鏈路驅動實例 linkDriver 定義於 link_driver_instance.fpp（由 CMake LINK_PHY 產生，預設 WIFI＝WifiDriverSim 0x8980；可選 LORA＝RfDriverSim 0x8480）
+  # 鏈路驅動實例 linkDriver 定義於 link_driver_instance.fpp（由 CMake LINK_PHY 產生，預設 WIFI＝WifiDriverSim 0x8980；LoRa 已移除）
 
   @ 上行解幀＋HMAC-SHA256＋防重放＋白名單＋冪等中止＋ACK；SIL 用 RAM 後端（無預設金鑰＝fail-closed；ESP32 換 NVS 後端）
   instance uplinkAuth: Components.UplinkAuth base id 0x8300 \
@@ -75,6 +75,9 @@ module DsMcu {
     """
   }
 
+  @ 箭體 ↔ 發射架 臍帶鏈路外殼（#37-3；UART2 GPIO47／48 硬體延後處理，未接 bitIn／UART 前維持 fail-safe）
+  instance umbilicalLink: Components.UmbilicalLink base id 0x8500
+
   @ 電源組 NvFlags；SIL 用 RAM 後端（ESP32 換 NVS 後端）
   instance nvFlags: Components.NvFlags base id 0x6100 \
   {
@@ -86,5 +89,11 @@ module DsMcu {
     DsMcu::nvFlags.configure();
     """
   }
+
+  # ---------------------------------------------------------------- GNSS（docs/hardware/PINMAP.md）
+  @ 上下級共用的 GNSS 真驅動；UART1 GPIO17（TX→GNSS RX）、GPIO18（RX←GNSS TX）
+  @ 型號暫沿用 TEL0157；各級最終型號 TBD，待 Edward 決定。
+  @ Linux SIL：真驅動沒有硬體 UART，只接受 uartRecv 注入（本拓樸未接 uartRecv）。
+  instance gnssDriver: Components.GnssDriver base id 0x5000
 
 }

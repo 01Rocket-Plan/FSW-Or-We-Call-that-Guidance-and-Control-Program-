@@ -8,6 +8,8 @@ module Components {
   enum GnssLockStage { ACQ, TRACKING, REACQ_FAST, REACQ_MED, REACQ_SLOW, FIX_FAILED }
 
   @ TEL0157 GNSS 真驅動（UART NMEA：GGA/RMC/VTG/GSA）
+  @ ESP32-S3：DsMcu、UsMcu 皆用 UART1；GPIO17（MCU TX → GNSS RX）、GPIO18（MCU RX ← GNSS TX）。
+  @ 型號暫沿用 TEL0157，各級最終型號待 Edward 決定。
   @ 安裝位置：DS／US 皆可；fixOut 只接 tlmSend 與 sdLogger（C6 閉環不依賴 GNSS）。
   @ Base ID：conventions 0x5000；Sim = base+0x80。
   @
@@ -30,7 +32,9 @@ module Components {
     sync input port schedIn: Svc.Sched
 
     @ GnssFix v0.2 → tlmSend / sdLogger only（閉環不接此埠）
-    output port fixOut: RocketTypes.GnssData
+    # [0] 預留給遙測，[1] 預留給 SD 紀錄；F´ 單一輸出埠只能接一個目的地，故用兩個索引。
+    # 目前 UsMcu 的 [0] 接到 tlmSend.gnssIn、[1] 接到 sdLogger.gnssIn；DsMcu 的兩個輸出皆未接線。
+    output port fixOut: [2] RocketTypes.GnssData
 
     @ UART 位元組推入 ring；僅在 poll 時刻經 IGnssUart::readBytes 讀一次（規則）
     sync input port uartRecv: Drv.ByteStreamData

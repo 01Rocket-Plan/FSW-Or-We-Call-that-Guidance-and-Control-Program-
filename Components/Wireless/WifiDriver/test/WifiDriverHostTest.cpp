@@ -1,8 +1,8 @@
-// WifiDriverHostTest：RfDriverCore（原封不動）＋WifiLinkCore＋WifiHalSim。
+// WifiDriverHostTest：LinkDriverCore（原封不動）＋WifiLinkCore＋WifiHalSim。
 // 驗證：握手、未關聯不 FAULT、UDP 一幀一包迴路、忙碌續送、斷線、溢位、
-//       空 HAL／無 WiFi 型號、憑證缺失、usesLoraAirtime、參數夾取、SoftAP。
+//       空 HAL／無 WiFi 型號、憑證缺失、參數夾取、SoftAP。
 // 測試憑證是明顯假值（TEST-WIFI-SSID／test-wifi-pass-fake），不是飛行用字串。
-#include "Components/Wireless/RfDriver/RfDriverCore.hpp"
+#include "Components/Wireless/LinkDriverCore/LinkDriverCore.hpp"
 #include "Components/Wireless/WifiDriver/WifiLinkCore.hpp"
 #include "Components/Wireless/WifiDriverSim/WifiHalSim.hpp"
 
@@ -40,28 +40,28 @@ class FakeCredStore final : public IWifiCredStore {
   }
 };
 
-class Sink final : public IRfSink {
+class Sink final : public ILinkSink {
  public:
   void onStateChange(DrvState, DrvState to) override { states.push_back(to); }
-  void onEvent(RfEvent ev, uint32_t) override { events.push_back(ev); }
+  void onEvent(LinkEvent ev, uint32_t) override { events.push_back(ev); }
   void onUplink(const uint8_t* d, uint32_t n) override {
     uplink.insert(uplink.end(), d, d + n);
     uplinkFrames.emplace_back(d, d + n);
   }
   void onComStatus(bool r) override { comReady = r; }
-  bool has(RfEvent e) const {
-    for (RfEvent x : events)
+  bool has(LinkEvent e) const {
+    for (LinkEvent x : events)
       if (x == e) return true;
     return false;
   }
   std::vector<DrvState> states;
-  std::vector<RfEvent> events;
+  std::vector<LinkEvent> events;
   std::vector<uint8_t> uplink;
   std::vector<std::vector<uint8_t>> uplinkFrames;
   bool comReady = false;
 };
 
-class Txq final : public IRfTxQueue {
+class Txq final : public ILinkTxQueue {
  public:
   WifiLinkCore* link = nullptr;
   uint32_t popFrame(uint8_t* buf, uint32_t maxLen) override {
@@ -88,14 +88,14 @@ struct Rig {
   WifiLinkCore link;
   Sink sink;
   Txq txq;
-  RfDriverCore drv;
+  LinkDriverCore drv;
   double t = 0.0;
   explicit Rig(const WifiRadioConfig& c = WifiRadioConfig{})
       : link(hal, creds), drv(link, sink, txq) {
     txq.link = &link;
     link.configure(c);
     drv.setTxDoneSource(&link);
-    drv.configure(RfParams{});
+    drv.configure(LinkParams{});
     drv.start();
   }
   void step(int n = 1) {
@@ -235,12 +235,12 @@ void test_unsupported_and_empty_hal() {
   hal2.setStackStartOk(false);
   CHECK(!core2.init());
 
-  // 經 RfDriverCore：INIT 失敗 → FAULT
+  // 經 LinkDriverCore：INIT 失敗 → FAULT
   Rig r;
   r.hal.setStackStartOk(false);
   r.step(3);
   CHECK(r.drv.state() == DrvState::FAULT);
-  CHECK(r.sink.has(RfEvent::FAULT));
+  CHECK(r.sink.has(LinkEvent::FAULT));
 }
 
 void test_missing_creds() {
@@ -255,7 +255,6 @@ void test_airtime_txdone() {
   WifiHalSim hal;
   FakeCredStore creds;
   WifiLinkCore core(hal, creds);
-  CHECK(!core.usesLoraAirtime());
   Rig r;
   r.hal.setAssociated(true);
   r.hal.setPeerAvailable(true);
@@ -263,7 +262,6 @@ void test_airtime_txdone() {
   r.txq.frames.push_back(pattern(12, 4));
   r.step(2);
   CHECK(r.drv.sentFrames() == 1u);
-  CHECK(r.drv.lastTxAirtimeUs() == 0u);
 }
 
 void test_clamp() {
@@ -335,7 +333,7 @@ void test_uplink_512b_no_truncation() {
   r.step(3);
   CHECK(r.drv.state() == DrvState::READY);
 
-  // 300 B (>256 B, <=512 B) 經 WifiLinkCore + RfDriverCore::stepRx() 整幀送達，不截斷
+  // 300 B (>256 B, <=512 B) 經 WifiLinkCore + LinkDriverCore::stepRx() 整幀送達，不截斷
   std::vector<uint8_t> pkt300(300u);
   for (std::size_t i = 0; i < pkt300.size(); ++i) pkt300[i] = static_cast<uint8_t>((i * 7u + 3u) & 0xFFu);
   r.sink.uplink.clear();

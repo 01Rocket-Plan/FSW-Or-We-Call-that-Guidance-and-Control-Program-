@@ -1,4 +1,4 @@
-// Esp32Cam：ESP32-CAM 的 F´ 元件外殼（I2C → ICamLink；邏輯在 Esp32CamCore）
+// Esp32Cam：相機的 F´ 元件外殼（上下級 XIAO ESP32S3 共用；原為 ESP32-CAM）；I2C → ICamLink；邏輯在 Esp32CamCore
 #ifndef COMPONENTS_CAMERA_DSCAM_ESP32CAM_HPP
 #define COMPONENTS_CAMERA_DSCAM_ESP32CAM_HPP
 
@@ -51,6 +51,7 @@ class Esp32Cam final : public Esp32CamComponentBase, private ICamSink {
   void RESET_cmdHandler(FwOpcodeType opCode, U32 cmdSeq) override;
   void CAPTURE_START_cmdHandler(FwOpcodeType opCode, U32 cmdSeq) override;
   void CAPTURE_STOP_cmdHandler(FwOpcodeType opCode, U32 cmdSeq) override;
+  void STOP_cmdHandler(FwOpcodeType opCode, U32 cmdSeq) override;
 
   void parameterUpdated(FwPrmIdType id) override;
   void parametersLoaded() override;
@@ -58,6 +59,8 @@ class Esp32Cam final : public Esp32CamComponentBase, private ICamSink {
   void onStateChange(CamState from, CamState to) override;
   void onFault(CamFault code, uint32_t detail) override;
   void onPhotoEmitted(uint32_t photoNumber, uint32_t recFrameRef) override;
+  void onSensorDetected(CamSensor sensor, uint16_t pid) override;
+  void onRecoverAttempt(uint32_t attempt, uint32_t limit) override;
 
   void loadParams();
   void writeTlm();
@@ -68,9 +71,9 @@ class Esp32Cam final : public Esp32CamComponentBase, private ICamSink {
 
   Esp32CamCore m_core;
   Esp32CamI2cLink m_link;
-  U32 m_i2cAddr = 0;
-  U8 m_pinSda = 0xFF;
-  U8 m_pinScl = 0xFF;
+  U32 m_i2cAddr = CamI2cConfig::kAddr7;
+  U8 m_pinSda = CamI2cConfig::kXiaoPinSda;  // 相機側（本元件部署在 DsCam 相機板）
+  U8 m_pinScl = CamI2cConfig::kXiaoPinScl;  // 相機側（本元件部署在 DsCam 相機板）
 };
 
 }  // namespace Components
